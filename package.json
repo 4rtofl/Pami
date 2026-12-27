@@ -1,0 +1,10 @@
+{
+  "name": "pami",
+  "private": true,
+  "scripts": {
+    "check": "node tools/check.mjs",
+    "format": "node tools/format.mjs",
+    "test": "node --test"
+  },
+  "type": "module"
+}
