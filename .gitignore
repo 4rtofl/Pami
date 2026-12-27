@@ -1,2 +1,8 @@
 node_modules/
 .wrangler/
+
+# 鍵のファイル。コミットしない。
+*.pem
+*.env
+.env*
+.dev.vars*
