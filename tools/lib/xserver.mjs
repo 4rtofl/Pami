@@ -96,4 +96,36 @@ export class XserverClient {
       keep_in_mailbox: keep,
     });
   }
+
+  // domain の下のサブドメイン。名前は「サブドメイン.ドメイン」の形で返る。
+  async listSubdomains(domain) {
+    const json = await this.request("サブドメインの一覧の取得", "GET", `/subdomain?domain=${encodeURIComponent(domain)}`);
+    return json.subdomains ?? [];
+  }
+
+  // メール用のサブドメインを作る。Web には使わないので、SSL は付けない。
+  createSubdomain(fqdn, memo) {
+    return this.request("サブドメインの作成", "POST", "/subdomain", { subdomain: fqdn, ssl: false, memo });
+  }
+
+  deleteSubdomain(fqdn) {
+    return this.request("サブドメインの削除", "DELETE", `/subdomain/${encodeURIComponent(fqdn)}`, { delete_files: false });
+  }
+
+  // DKIM の設定。record は、DNS に置くレコード（hostname と content）。
+  async getDkim(fqdn) {
+    const json = await this.request("DKIM の取得", "GET", `/dkim/${encodeURIComponent(fqdn)}`);
+    return { enabled: json.enabled === true, record: dkimRecord(json.dkim_record) };
+  }
+
+  async enableDkim(fqdn) {
+    const json = await this.request("DKIM の設定", "PUT", `/dkim/${encodeURIComponent(fqdn)}`, { enabled: true });
+    return { enabled: json.enabled === true, record: dkimRecord(json.dkim_record) };
+  }
+}
+
+function dkimRecord(record) {
+  if (typeof record?.hostname !== "string" || typeof record?.content !== "string") return null;
+  if (record.hostname === "" || record.content === "") return null;
+  return { hostname: record.hostname, content: record.content };
 }

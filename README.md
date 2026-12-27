@@ -2,7 +2,7 @@
 
 4rtofl で使っている GitHub・Discord・Cloudflare・AWS・エックスサーバーの権限を、このリポジトリで管理します。
 
-> 現在は構築中です。各サービスへの反映はまだ行っていません。
+> 現在は構築中です。メールのアドレスの反映だけが動いています。
 
 ## 基本の考え方
 
@@ -33,7 +33,7 @@
 | 共有のリソースのファイル（`mail/subdomains.json` など） | 誰でも | 2 | 申請者以外の誰か1人 |
 | 全員の同意が要るリソースのファイル（`mail/admin.json`、`members.json` など） | 誰でも | 3 | 申請者以外の全員 |
 | 仕様書（承認のレベルの文書を除く） | 誰でも | 2 | 申請者以外の誰か1人 |
-| 承認のレベルの文書、`main` の保護ルール、ワークフロー、Terraform の定義、Worker のコード、そのほかのファイル | 誰でも | 3 | 申請者以外の全員 |
+| 承認のレベルの文書、`main` の保護ルール、Worker のコード、そのほかのファイル | 誰でも | 3 | 申請者以外の全員 |
 
 - 定義ファイルは、リソースの種類ごとのフォルダーに置きます。レベルごとのフォルダーには分けません。ファイルごとのレベルは、`levels.json` に書きます。
 - 持ち主や届け先は、ファイルの中に書きません。どのファイルに書いたかで決まります。
@@ -41,7 +41,7 @@
 - 1つの Pull Request に複数の操作を入れると、いちばん高いレベルとして扱います。レベル1の操作が入っていれば、そのメンバー本人の承認も要ります。
 - 承認のあとに新しい変更を push すると、承認はやり直しになります。
 
-> 現在は構築中なので、承認を必須にしていません。どの Pull Request も、申請者がそのままマージできます。各サービスを書き換えられる鍵をこのリポジトリに入れる前に、`main` の保護ルールを有効にします。
+> 現在は構築中なので、承認を必須にしていません。どの Pull Request も、申請者がそのままマージできます。承認がそろっているかどうかは、チェックの結果「Pami の承認」に表示されます。
 
 ## 仕組み
 
@@ -51,11 +51,13 @@
 | `levels.json` | ファイルごとの承認のレベル |
 | `mail/` | メールの定義ファイル |
 | `tools/` | 定義ファイルの検査と、エックスサーバーへの反映の部品。手元で使うコマンド |
-| `worker/gateway/` | 受付の Worker（`pami`）。GitHub の Webhook を受け、Pull Request を検査します |
+| `worker/gateway/` | 受付の Worker（`pami`）。GitHub の Webhook を受け、Pull Request を検査し、承認がそろっているかを判定します |
 | `worker/mail/` | メールの反映の Worker（`pami-mail`）。`main` に入った定義をエックスサーバーに反映し、毎日照合します |
+| `worker/dns/` | DNS 専用の Worker（`pami-dns`）。サブドメインのメール用の DNS のレコードを直します |
+| `worker/register/` | メールの登録用の Worker（`pami-mail-register`）。受信箱のパスワードの失効、設定、発行を行います |
 
 検査と反映は、Cloudflare Workers で行います。GitHub Actions は使いません。
-外から接続を受ける Worker と、エックスサーバーの鍵を持つ Worker を分けています。詳しくは [メールの仕様](docs/email.md) の「検査と反映の仕組み」にあります。
+外から接続を受けるのは、受付の Worker だけです。各サービスを操作する鍵は、外から届かない Worker に、1種類ずつ分けて持たせています。詳しくは [メールの仕様](docs/email.md) の「検査と反映の仕組み」にあります。
 
 定義ファイルを変えたら、Pull Request を出す前に、手元で検査できます。Node.js（20 以上）だけで動きます。
 
@@ -65,13 +67,15 @@ node tools/check.mjs    # 定義ファイルを検査する
 node --test             # テストを走らせる
 ```
 
-Worker のデプロイには、wrangler を使います。受付の Worker を先にデプロイします。
+Worker のデプロイには、wrangler を使います。ほかの Worker から呼ばれる Worker を、先にデプロイします。
 
 ```
 cd worker
 npm ci
-npm run deploy:gateway   # 受付の Worker（pami）
-npm run deploy:mail      # メールの反映の Worker（pami-mail）
+npm run deploy:gateway    # 受付の Worker（pami）
+npm run deploy:dns        # DNS 専用の Worker（pami-dns）
+npm run deploy:mail       # メールの反映の Worker（pami-mail）
+npm run deploy:register   # メールの登録用の Worker（pami-mail-register）
 ```
 
 鍵は、Worker のシークレットに置きます。GitHub には置きません。値は、コマンドを実行したあとに入力します。
@@ -90,13 +94,17 @@ npx wrangler secret put XSERVER_API_KEY --config mail/wrangler.jsonc
 | `pami-mail` | `XSERVER_API_KEY` | エックスサーバーの API キー |
 | `pami-mail` | `XSERVER_SERVER_NAME` | エックスサーバーのサーバー名 |
 | `pami-mail` | `MAIL_ADDRESS_NAMES` | 用途の名前から実際のアドレス名への対応表（JSON）。なくてもかまいません |
+| `pami-dns` | `CLOUDFLARE_API_TOKEN` | 4rtofl.org の DNS の編集だけができる、Cloudflare の API トークン |
+| `pami-dns` | `CLOUDFLARE_ZONE_ID` | 4rtofl.org のゾーンの ID |
+| `pami-mail-register` | `XSERVER_API_KEY` | エックスサーバーの API キー |
+| `pami-mail-register` | `XSERVER_SERVER_NAME` | エックスサーバーのサーバー名 |
 
 ## このリポジトリは公開されています
 
 次のものはコミットしないでください。
 
 - メールアドレスなどの個人情報。エイリアスの実際のアドレス名と、転送先のアドレスを含みます
-- AWS や Cloudflare のアカウント ID、エックスサーバーのサーバー ID
+- AWS や Cloudflare のアカウント ID とゾーンの ID、エックスサーバーのサーバー ID
 - API トークン、鍵、パスワード
 
 これらは Worker のシークレットに置きます。
@@ -106,8 +114,11 @@ Pull Request の説明、Issue、チェックの結果も公開されます。�
 
 ## ブランチ保護
 
-`main` の保護ルールは [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json) に置いています。
-このルールは、すべての Pull Request に1人の承認を求めるものです。承認を判定する仕組みができるまでの間に使います。構築中の今は、まだ GitHub に読み込んでいません。
+`main` の保護ルールは、2つ置いています。構築中の今は、どちらも GitHub に読み込んでいません。
+
+- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。承認を必須にするときは、こちらを使います。あわせて、受付の Worker の設定（`APPROVAL_MODE`）を `enforce` に変えます。
+- [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json): すべての Pull Request に1人の承認を求めます。受付の Worker が止まったときの代わりに使います。
+
 Settings → Rules → Rulesets → New ruleset → Import a ruleset で読み込めます。
 
 ## 仕様

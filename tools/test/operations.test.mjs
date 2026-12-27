@@ -4,7 +4,7 @@ import { diffOperations } from "../lib/operations.mjs";
 import { loadRepo } from "../lib/files.mjs";
 import { box, makeRepo } from "./helpers.mjs";
 
-const model = (files) => loadRepo(makeRepo(files), { allowSubdomains: true }).model;
+const model = (files) => loadRepo(makeRepo(files)).model;
 const texts = (before, after) => diffOperations(before, after).operations.map((operation) => operation.text);
 
 test("変更がなければ、操作はない", () => {

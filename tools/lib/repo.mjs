@@ -194,8 +194,7 @@ function listMailFiles(files) {
 
 // 定義ファイルを読み、検査する。errors が空なら、model を使ってよい。
 // files は、パスから中身（文字列。ふつうのファイルでなければ null）への対応。
-export function loadDefinitions(files, options = {}) {
-  const allowSubdomains = options.allowSubdomains ?? false;
+export function loadDefinitions(files) {
   const errors = [];
 
   const membersJson = readJson(files, "members.json", errors);
@@ -230,9 +229,6 @@ export function loadDefinitions(files, options = {}) {
     if (checkNames(subdomainsJson.subdomains, "mail/subdomains.json の subdomains", errors)) {
       subdomains = subdomainsJson.subdomains;
     }
-  }
-  if (!allowSubdomains && subdomains.length > 0) {
-    errors.push("mail/subdomains.json: サブドメインの反映はまだ作っていないので、今は書けない");
   }
 
   let revocations = {};

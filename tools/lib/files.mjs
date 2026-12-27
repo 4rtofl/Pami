@@ -28,6 +28,6 @@ export function readDefinitionFiles(root) {
   return files;
 }
 
-export function loadRepo(root, options = {}) {
-  return loadDefinitions(readDefinitionFiles(root), options);
+export function loadRepo(root) {
+  return loadDefinitions(readDefinitionFiles(root));
 }

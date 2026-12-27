@@ -6,7 +6,7 @@ import { parseCanonical } from "../lib/canonical.mjs";
 import { loadRepo } from "../lib/files.mjs";
 import { box, makeRepo } from "./helpers.mjs";
 
-const errorsOf = (files, options) => loadRepo(makeRepo(files), options).errors;
+const errorsOf = (files) => loadRepo(makeRepo(files)).errors;
 const has = (errors, text) => errors.some((error) => error.includes(text));
 
 test("既定の定義は検査に通る", () => {
@@ -89,9 +89,8 @@ test("失効のファイルは、admin とメンバー全員の項目が要る",
   assert.ok(has(errors, "項目は"));
 });
 
-test("サブドメインは、今は書けない", () => {
-  const errors = errorsOf({ "mail/subdomains.json": { subdomains: ["product-a"] } });
-  assert.ok(has(errors, "今は書けない"));
+test("サブドメインを書ける", () => {
+  assert.deepEqual(errorsOf({ "mail/subdomains.json": { subdomains: ["product-a"] } }), []);
 });
 
 test("サブドメインのアドレスは、一覧にあるサブドメインにだけ書ける", () => {
@@ -99,7 +98,7 @@ test("サブドメインのアドレスは、一覧にあるサブドメイン�
     "mail/subdomains.json": { subdomains: ["product-a"] },
     "mail/members/alice.json": box({ subdomain_aliases: { "product-b": ["support"] } }),
   };
-  assert.ok(has(errorsOf(files, { allowSubdomains: true }), "mail/subdomains.json にない"));
+  assert.ok(has(errorsOf(files), "mail/subdomains.json にない"));
 });
 
 test("サブドメインの中でも、予約した名前と重なりを検査する", () => {
@@ -108,7 +107,7 @@ test("サブドメインの中でも、予約した名前と重なりを検査�
     "mail/admin.json": box({ subdomain_aliases: { "product-a": ["support"] } }),
     "mail/members/alice.json": box({ subdomain_aliases: { "product-a": ["hostmaster", "support"] } }),
   };
-  const errors = errorsOf(files, { allowSubdomains: true });
+  const errors = errorsOf(files);
   assert.ok(has(errors, "予約されている"));
   assert.ok(has(errors, "重なっている"));
 });

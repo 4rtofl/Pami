@@ -80,5 +80,5 @@ export function checkReport({ head, before, rules = before, changedPaths, applic
     say("|---|---|");
     for (const operation of operations) say(`| ${operation.text} | ${operation.file} |`);
   }
-  return { ok: true, title: judgement ? `レベル ${judgement.level}` : "定義ファイルの検査に成功", lines, judgement };
+  return { ok: true, title: judgement ? `レベル ${judgement.level}` : "定義ファイルの検査に成功", lines, judgement, members };
 }

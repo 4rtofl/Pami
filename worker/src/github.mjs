@@ -150,6 +150,34 @@ export class GitHub {
     return { paths: [...paths].sort(), tooMany: count >= 3000 };
   }
 
+  // Pull Request のレビュー。古い順に並ぶ。
+  async reviews(number) {
+    const reviews = [];
+    for (let page = 1; page <= 30; page += 1) {
+      const items = await this.api("レビューの取得", "GET", `/pulls/${number}/reviews?per_page=100&page=${page}`);
+      reviews.push(...items);
+      if (items.length < 100) break;
+    }
+    return reviews;
+  }
+
+  // あるファイルを変えたコミット。新しい順に並ぶ。
+  commitsFor(branch, path) {
+    return this.api("コミットの一覧の取得", "GET", `/commits?sha=${branch}&path=${encodeURIComponent(path)}&per_page=30`);
+  }
+
+  // あるコミットの時点の、ファイルの中身。ふつうのファイルでなければ null。
+  async fileAt(sha, path) {
+    const file = await this.api("ファイルの取得", "GET", `/contents/${path}?ref=${sha}`);
+    if (file?.type !== "file" || typeof file.content !== "string") return null;
+    return new TextDecoder().decode(fromBase64(file.content));
+  }
+
+  // あるコミットを main に入れた Pull Request。
+  pullsOf(sha) {
+    return this.api("コミットの Pull Request の取得", "GET", `/commits/${sha}/pulls?per_page=100`);
+  }
+
   // 2 つのコミットが分かれたところのコミット。
   async mergeBase(base, head) {
     const compare = await this.api("分かれたコミットの取得", "GET", `/compare/${base}...${head}?per_page=1`);

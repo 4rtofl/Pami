@@ -1,0 +1,22 @@
+// メールの登録用の Worker（pami-mail-register）の設定。
+// 受信箱のパスワードを扱う。エックスサーバーの鍵を持つ。外からの接続は受けない。
+// アカウントの ID と、シークレットの値は、ここに書かない。
+{
+  "name": "pami-mail-register",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // 定義を読むことと、結果を GitHub に書くことは、受付の Worker に頼む。
+  "services": [{ "binding": "PAMI", "service": "pami", "entrypoint": "Internal" }],
+  // 処理した世代番号と、受け付けた申請と、発行した時刻を置く。パスワードの値は置かない。
+  "durable_objects": {
+    "bindings": [{ "name": "REGISTRAR", "class_name": "Registrar" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Registrar"] }],
+  "queues": {
+    // 1 つずつ順に処理する。
+    "consumers": [{ "queue": "pami-register", "max_batch_size": 1, "max_concurrency": 1, "max_retries": 2 }]
+  }
+}

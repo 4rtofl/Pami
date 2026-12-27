@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { box, defaultFiles, FakeClient } from "../../tools/test/helpers.mjs";
+import { CloudflareDns } from "../src/cloudflare.mjs";
+import { createDns } from "../src/dns.mjs";
 import { createGateway, jobsFor } from "../src/gateway.mjs";
 import { createMail } from "../src/mail.mjs";
+import { FakeCloudflare, TOKEN, ZONE_ID } from "./fake-cloudflare.mjs";
 import { FakeGitHub, KEYS, REPO } from "./fake-github.mjs";
 
 const SECRET = "webhook-secret";
@@ -26,12 +29,27 @@ function setup({ files = {}, accounts = {}, keys = true } = {}) {
     GITHUB_APP_PRIVATE_KEY: KEYS.privateKey,
     JOBS: queue("JOBS"),
     MAIL: queue("MAIL"),
+    REGISTER: queue("REGISTER"),
   };
   const worker = createGateway({ fetch: github.fetch });
 
-  // 反映の Worker。エックスサーバーの鍵だけを持つ。受付の Worker は、PAMI を通して呼ぶ。
+  // DNS 専用の Worker。Cloudflare の DNS の鍵だけを持つ。
+  const cloudflare = new FakeCloudflare([
+    { type: "MX", name: DOMAIN, content: "sv1.example.net", priority: 10, comment: "手作業" },
+    { type: "TXT", name: DOMAIN, content: '"v=spf1 +mx ~all"', comment: "手作業" },
+    { type: "TXT", name: `_dmarc.${DOMAIN}`, content: '"v=DMARC1; p=none"', comment: "手作業" },
+    { type: "TXT", name: `default._domainkey.${DOMAIN}`, content: xserver.dkimRecord(DOMAIN).content, comment: "手作業" },
+  ]);
+  const dnsEnv = { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ZONE_ID: ZONE_ID };
+  const dns = createDns({
+    cloudflare: (workerEnv) =>
+      new CloudflareDns({ token: workerEnv.CLOUDFLARE_API_TOKEN, zoneId: workerEnv.CLOUDFLARE_ZONE_ID, fetchImpl: cloudflare.fetch }),
+  });
+
+  // 反映の Worker。エックスサーバーの鍵だけを持つ。受付の Worker は PAMI を、DNS 専用の Worker は DNS を通して呼ぶ。
   const mailEnv = {
     MAIL: queue("MAIL"),
+    DNS: { sync: (request) => dns.sync(dnsEnv, structuredClone(request)) },
     PAMI: {
       definitions: () => worker.definitions(env),
       report: (result) => worker.report(env, structuredClone(result)),
@@ -49,7 +67,7 @@ function setup({ files = {}, accounts = {}, keys = true } = {}) {
     body.type === "apply" || body.type === "reconcile"
       ? deliver(mail, mailEnv, body, attempts)
       : deliver(worker, env, body, attempts);
-  return { github, xserver, env, mailEnv, worker, mail, sent, runJob };
+  return { github, xserver, cloudflare, env, mailEnv, dnsEnv, worker, mail, sent, runJob };
 }
 
 function webhook(event, payload, { secret = SECRET, path = "/github/webhook", method = "POST" } = {}) {
@@ -116,6 +134,7 @@ test("Webhook: main への push で、反映と、検査のやり直しをキュ
   assert.equal((await worker.fetch(webhook("push", pushToMain), env)).status, 202);
   assert.deepEqual(sent, [
     { queue: "MAIL", body: { type: "apply" } },
+    { queue: "REGISTER", body: { type: "sync" } },
     { queue: "JOBS", body: { type: "recheck" } },
   ]);
 });
@@ -144,7 +163,7 @@ test("検査: レベルと操作の一覧を、チェックの結果として返
   const { github, runJob } = setup();
   addPull(github, { files: { "mail/members/bob.json": box({ aliases: ["figma"] }) }, changed: ["mail/members/bob.json"] });
   assert.equal(await runJob({ type: "check", number: 5 }), "ack");
-  assert.equal(github.checkRuns.length, 1);
+  assert.deepEqual(github.checkRuns.map((item) => item.name), ["Pami の検査", "Pami の承認"]);
   const run = github.checkRuns[0];
   assert.equal(run.name, "Pami の検査");
   assert.equal(run.head_sha, "head1");
@@ -208,6 +227,82 @@ test("検査: 途中で失敗したら、やり直す。最後の試みでもだ
   assert.equal(github.checkRuns[0].output.title, "検査を実行できなかった");
 });
 
+// 承認の結果（2 つ目のチェック）を返す。
+async function approvalOf({ files, changed, userId = 1, reviews = [], mode } = {}) {
+  const context = setup();
+  if (mode) context.env.APPROVAL_MODE = mode;
+  addPull(context.github, { files, changed, userId });
+  context.github.reviews.set(5, reviews);
+  assert.equal(await context.runJob({ type: "check", number: 5 }), "ack");
+  const run = context.github.checkRuns.find((item) => item.name === "Pami の承認");
+  return { conclusion: run.conclusion, title: run.output.title, summary: run.output.summary, sha: run.head_sha };
+}
+const approve = (id, commit = "head1", state = "APPROVED") => ({ user: { id }, state, commit_id: commit });
+const adminChange = { files: { "mail/admin.json": box({ aliases: ["discord"] }) }, changed: ["mail/admin.json"] };
+const bobChange = { files: { "mail/members/bob.json": box({ aliases: ["figma"] }) }, changed: ["mail/members/bob.json"] };
+
+test("承認: レベル 0 は、承認が要らない", async () => {
+  const result = await approvalOf({ files: { "mail/members/alice.json": box({ aliases: ["figma"] }) }, changed: ["mail/members/alice.json"] });
+  assert.deepEqual([result.conclusion, result.title, result.sha], ["success", "承認は要らない", "head1"]);
+});
+
+test("承認: レベル 1 は、そのメンバー本人の承認が要る。ほかのメンバーの承認では足りない", async () => {
+  assert.equal((await approvalOf({ ...bobChange, reviews: [approve(3)] })).title, "承認が足りない");
+  const ok = await approvalOf({ ...bobChange, reviews: [approve(2)] });
+  assert.deepEqual([ok.conclusion, ok.title], ["success", "承認がそろった"]);
+});
+
+test("承認: レベル 2 は、申請者以外の誰か 1 人の承認が要る。申請者自身の承認は数えない", async () => {
+  const change = { files: { "mail/subdomains.json": { subdomains: ["product-a"] } }, changed: ["mail/subdomains.json"] };
+  assert.equal((await approvalOf({ ...change, reviews: [approve(1)] })).title, "承認が足りない");
+  assert.equal((await approvalOf({ ...change, reviews: [approve(3)] })).title, "承認がそろった");
+});
+
+test("承認: レベル 3 は、申請者以外の全員の承認が要る", async () => {
+  const one = await approvalOf({ ...adminChange, reviews: [approve(2)] });
+  assert.equal(one.title, "承認が足りない");
+  assert.ok(one.summary.includes("足りない承認: carol"));
+  assert.equal((await approvalOf({ ...adminChange, reviews: [approve(2), approve(3)] })).title, "承認がそろった");
+});
+
+test("承認: 新しい変更が push される前の承認、取り消された承認、メンバー以外の承認は数えない", async () => {
+  assert.equal((await approvalOf({ ...adminChange, reviews: [approve(2), approve(3, "old1")] })).title, "承認が足りない");
+  assert.equal((await approvalOf({ ...adminChange, reviews: [approve(2), approve(3), approve(3, "head1", "CHANGES_REQUESTED")] })).title, "承認が足りない");
+  assert.equal((await approvalOf({ ...adminChange, reviews: [approve(2), approve(3), approve(3, "head1", "DISMISSED")] })).title, "承認が足りない");
+  assert.equal((await approvalOf({ ...adminChange, reviews: [approve(2), approve(99)] })).title, "承認が足りない");
+  // コメントだけのレビューは、前の承認を変えない。
+  assert.equal((await approvalOf({ ...adminChange, reviews: [approve(2), approve(3), approve(3, "head1", "COMMENTED")] })).title, "承認がそろった");
+});
+
+test("承認: メンバー以外からの Pull Request は、承認なしにはならない", async () => {
+  // メンバーのファイルは、そのメンバー本人の承認が要る。
+  const member = { ...bobChange, userId: 99 };
+  assert.equal((await approvalOf({ ...member, reviews: [approve(99), approve(1)] })).title, "承認が足りない");
+  assert.equal((await approvalOf({ ...member, reviews: [approve(2)] })).title, "承認がそろった");
+  // レベル 3 は、メンバー全員の承認が要る。
+  const admin = { ...adminChange, userId: 99 };
+  assert.equal((await approvalOf({ ...admin, reviews: [approve(2), approve(3)] })).title, "承認が足りない");
+  assert.equal((await approvalOf({ ...admin, reviews: [approve(1), approve(2), approve(3)] })).title, "承認がそろった");
+});
+
+test("承認: 必須にしていない間は、足りなくても失敗にしない。必須にすると、失敗にする", async () => {
+  const report = await approvalOf(adminChange);
+  assert.equal(report.conclusion, "neutral");
+  assert.ok(report.summary.includes("承認を必須にしていない"));
+  assert.equal((await approvalOf({ ...adminChange, mode: "enforce" })).conclusion, "failure");
+  // 検査に失敗した Pull Request は、承認がそろっていても、そろったとは言わない。
+  const broken = { files: { "mail/members/alice.json": box({ aliases: ["abuse"] }) }, changed: ["mail/members/alice.json"], mode: "enforce" };
+  assert.deepEqual(await approvalOf(broken).then((result) => [result.conclusion, result.title]), ["failure", "判定しなかった"]);
+});
+
+test("Webhook: レビューが付いたか、取り消されたら、検査をキューに入れる", () => {
+  const review = (action, base = "main") => jobsFor("pull_request_review", { action, pull_request: { number: 5, base: { ref: base } } });
+  assert.deepEqual(review("submitted"), [{ queue: "JOBS", body: { type: "check", number: 5 } }]);
+  assert.deepEqual(review("dismissed"), [{ queue: "JOBS", body: { type: "check", number: 5 } }]);
+  assert.deepEqual(review("submitted", "other"), []);
+  assert.deepEqual(review("unknown"), []);
+});
+
 test("検査のやり直し: 開いている Pull Request を、すべてキューに入れる", async () => {
   const { github, sent, runJob } = setup();
   addPull(github, { files: {}, changed: [] });
@@ -244,10 +339,59 @@ test("GitHub App の鍵がなければ、GitHub にもエックスサーバー�
   assert.equal(xserver.calls.length, 0);
 });
 
-test("2 つの Worker は、相手の鍵を持たない", () => {
-  const { env, mailEnv } = setup();
-  assert.deepEqual(Object.keys(env).filter((key) => key.startsWith("XSERVER")), []);
-  assert.deepEqual(Object.keys(mailEnv).filter((key) => key.startsWith("GITHUB")), []);
+test("それぞれの Worker は、ほかの Worker の鍵を持たない", () => {
+  const { env, mailEnv, dnsEnv } = setup();
+  const secrets = (target) => Object.keys(target).filter((key) => /^(GITHUB_APP|GITHUB_WEBHOOK|XSERVER|CLOUDFLARE)/.test(key)).sort();
+  assert.deepEqual(secrets(env), ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_WEBHOOK_SECRET"]);
+  assert.deepEqual(secrets(mailEnv), ["XSERVER_API_KEY", "XSERVER_SERVER_NAME"]);
+  assert.deepEqual(secrets(dnsEnv), ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ZONE_ID"]);
+});
+
+test("反映: サブドメインを、エックスサーバーと DNS に作り、アドレスを作る", async () => {
+  const files = {
+    "mail/subdomains.json": { subdomains: ["product-a"] },
+    "mail/admin.json": box({ subdomain_aliases: { "product-a": ["postmaster"] } }),
+  };
+  const { github, xserver, cloudflare, runJob } = setup({ files });
+  assert.equal(await runJob({ type: "apply" }), "ack");
+  const host = `product-a.${DOMAIN}`;
+  assert.equal(xserver.subdomains.get(host), "pami:mail");
+  assert.deepEqual(xserver.accounts.get(`postmaster@${host}`).forwarding, { addresses: [`admin@${DOMAIN}`], keep: false });
+  assert.deepEqual(cloudflare.at("MX", host).map((record) => [record.content, record.priority]), [["sv1.example.net", 10]]);
+  assert.equal(cloudflare.at("TXT", host)[0].content, '"v=spf1 +mx ~all"');
+  assert.equal(cloudflare.at("TXT", `default._domainkey.${host}`).length, 1);
+  const run = github.checkRuns[0];
+  assert.equal(run.conclusion, "success");
+  assert.ok(run.output.summary.includes("- サブドメイン product-a の MX: 作った"));
+  assert.ok(!run.output.summary.includes("@"), "結果に、アドレスを書かない");
+  assert.ok(!run.output.summary.includes("sv1.example.net"), "結果に、サーバーの名前を書かない");
+
+  // 定義から消すと、main に入ったときの反映で、アドレス、DNS のレコード、サブドメインを消す。
+  github.commits.set("main2", defaultFiles());
+  github.branches.set("main", "main2");
+  assert.equal(await runJob({ type: "reconcile" }), "ack");
+  assert.equal(xserver.subdomains.has(host), true);
+  assert.equal(cloudflare.at("MX", host).length, 1);
+  assert.equal(await runJob({ type: "apply" }), "ack");
+  assert.equal(xserver.subdomains.has(host), false);
+  assert.equal(xserver.accounts.has(`postmaster@${host}`), false);
+  assert.equal(cloudflare.records.length, 4);
+});
+
+test("反映: DNS が失敗したら、やり直す。エックスサーバーの側は進める", async () => {
+  const files = {
+    "mail/subdomains.json": { subdomains: ["product-a"] },
+    "mail/members/alice.json": box({ subdomain_aliases: { "product-a": ["support"] } }),
+  };
+  const { github, xserver, cloudflare, runJob } = setup({ files });
+  cloudflare.down = true;
+  assert.deepEqual(await runJob({ type: "apply" }), { delaySeconds: 300 });
+  assert.equal(github.checkRuns[0].conclusion, "failure");
+  assert.equal(xserver.accounts.has(`support@product-a.${DOMAIN}`), true);
+  cloudflare.down = false;
+  assert.equal(await runJob({ type: "apply" }, 2), "ack");
+  assert.equal(github.checkRuns[1].conclusion, "success");
+  assert.equal(cloudflare.at("MX", `product-a.${DOMAIN}`).length, 1);
 });
 
 test("反映: 古い合図があとから届いても、main の今の定義を反映する", async () => {

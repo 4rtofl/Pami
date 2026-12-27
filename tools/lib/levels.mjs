@@ -74,6 +74,35 @@ export function judge(paths, applicantId, levels, members) {
   };
 }
 
+// GitHub のレビューの一覧から、今の変更を承認しているメンバーの名前を返す。
+// reviews は、古い順に並んだレビュー。数えるのは、メンバーの、今の先頭のコミット（headSha）に対する承認だけ。
+// 承認のあとに新しい変更が push されると、その承認は数えない。あとから変更を求めたか、取り消された承認も数えない。
+export function approverNames(reviews, headSha, members) {
+  const latest = new Map();
+  for (const review of reviews) {
+    const id = review?.user?.id;
+    const state = String(review?.state ?? "").toUpperCase();
+    // コメントだけのレビューは、前の承認を変えない。
+    if (!Number.isInteger(id) || !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state)) continue;
+    latest.set(id, { state, commit: review.commit_id });
+  }
+  const names = [];
+  for (const member of members) {
+    const review = latest.get(member.github_id);
+    if (review && review.state === "APPROVED" && review.commit === headSha) names.push(member.name);
+  }
+  return names.sort();
+}
+
+// 足りない承認を、文で返す。そろっていれば、空の配列。
+export function missingApprovals(judgement, approverNames, applicantName) {
+  const approvers = new Set(approverNames.filter((name) => name !== applicantName));
+  if (judgement.level === 3) return judgement.allOthers.filter((name) => !approvers.has(name));
+  const missing = judgement.owners.filter((name) => !approvers.has(name));
+  if (judgement.anyOne && approvers.size === 0) missing.push("申請者以外の誰か1人");
+  return missing;
+}
+
 // 承認したメンバーの名前から、マージできるかどうかを決める。
 export function isApproved(judgement, approverNames, applicantName) {
   const approvers = new Set(approverNames.filter((name) => name !== applicantName));
