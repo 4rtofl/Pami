@@ -50,9 +50,12 @@
 | `members.json` | メンバーの一覧 |
 | `levels.json` | ファイルごとの承認のレベル |
 | `mail/` | メールの定義ファイル |
-| `tools/` | 定義ファイルの検査と、エックスサーバーへの反映 |
-| `.github/workflows/check.yml` | Pull Request の検査。シークレットは使いません |
-| `.github/workflows/mail.yml` | `main` に入った定義の反映と、毎日の照合 |
+| `tools/` | 定義ファイルの検査と、エックスサーバーへの反映の部品。手元で使うコマンド |
+| `worker/gateway/` | 受付の Worker（`pami`）。GitHub の Webhook を受け、Pull Request を検査します |
+| `worker/mail/` | メールの反映の Worker（`pami-mail`）。`main` に入った定義をエックスサーバーに反映し、毎日照合します |
+
+検査と反映は、Cloudflare Workers で行います。GitHub Actions は使いません。
+外から接続を受ける Worker と、エックスサーバーの鍵を持つ Worker を分けています。詳しくは [メールの仕様](docs/email.md) の「検査と反映の仕組み」にあります。
 
 定義ファイルを変えたら、Pull Request を出す前に、手元で検査できます。Node.js（20 以上）だけで動きます。
 
@@ -62,13 +65,16 @@ node tools/check.mjs    # 定義ファイルを検査する
 node --test             # テストを走らせる
 ```
 
-反映に使う鍵は、`main` からしか使えない Environment（`production`）のシークレットに置きます。
+鍵は、Worker のシークレットに置きます。GitHub には置きません。
 
-| シークレット | 内容 |
-|---|---|
-| `XSERVER_API_KEY` | エックスサーバーの API キー |
-| `XSERVER_SERVER_NAME` | エックスサーバーのサーバー名 |
-| `MAIL_ADDRESS_NAMES` | 用途の名前から実際のアドレス名への対応表（JSON）。なくてもかまいません |
+| Worker | シークレット | 内容 |
+|---|---|---|
+| `pami` | `GITHUB_APP_ID` | GitHub App の ID |
+| `pami` | `GITHUB_APP_PRIVATE_KEY` | GitHub App の秘密鍵 |
+| `pami` | `GITHUB_WEBHOOK_SECRET` | Webhook の署名を確かめる鍵 |
+| `pami-mail` | `XSERVER_API_KEY` | エックスサーバーの API キー |
+| `pami-mail` | `XSERVER_SERVER_NAME` | エックスサーバーのサーバー名 |
+| `pami-mail` | `MAIL_ADDRESS_NAMES` | 用途の名前から実際のアドレス名への対応表（JSON）。なくてもかまいません |
 
 ## このリポジトリは公開されています
 
@@ -78,10 +84,10 @@ node --test             # テストを走らせる
 - AWS や Cloudflare のアカウント ID、エックスサーバーのサーバー ID
 - API トークン、鍵、パスワード
 
-これらは GitHub Actions の Environment のシークレットに置きます。
+これらは Worker のシークレットに置きます。
 コミットに使うメールアドレスも、GitHub の noreply アドレスにしてください。
 
-Pull Request の説明、Issue、ワークフローのログも公開されます。上のものは、そこにも書かないでください。
+Pull Request の説明、Issue、チェックの結果も公開されます。上のものは、そこにも書かないでください。
 
 ## ブランチ保護
 

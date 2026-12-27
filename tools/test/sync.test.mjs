@@ -1,38 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { desiredAccounts } from "../lib/desired.mjs";
-import { loadRepo } from "../lib/repo.mjs";
-import { apply, describe, plan } from "../lib/sync.mjs";
-import { box, makeRepo } from "./helpers.mjs";
+import { loadRepo } from "../lib/files.mjs";
+import { apply, describe, plan, randomPassword, syncMail } from "../lib/sync.mjs";
+import { box, FakeClient, makeRepo } from "./helpers.mjs";
 
 const DOMAIN = "example.test";
-
-// エックスサーバーの代わりに、メモリーの中で動くもの。
-class FakeClient {
-  constructor(accounts = {}) {
-    this.accounts = new Map(Object.entries(accounts));
-    this.calls = [];
-  }
-  async listAccounts() {
-    return [...this.accounts].map(([mail_address, account]) => ({ mail_address, memo: account.memo, quota_mb: account.quotaMb }));
-  }
-  async createAccount({ address, password, quotaMb, memo }) {
-    assert.ok(password.length >= 32, "パスワードは長い乱数");
-    this.calls.push(["create", address]);
-    this.accounts.set(address, { memo, quotaMb, forwarding: { addresses: [], keep: true }, password });
-  }
-  async deleteAccount(address) {
-    this.calls.push(["delete", address]);
-    this.accounts.delete(address);
-  }
-  async getForwarding(address) {
-    return this.accounts.get(address).forwarding;
-  }
-  async setForwarding(address, forwarding) {
-    this.calls.push(["forwarding", address]);
-    this.accounts.get(address).forwarding = forwarding;
-  }
-}
 
 const desired = (files, nameMap) =>
   desiredAccounts(loadRepo(makeRepo(files)).model, { domain: DOMAIN, nameMap });
@@ -148,4 +121,25 @@ test("1つ失敗しても、残りを続ける", async () => {
   const results = await apply(client, await plan(client, desired().accounts, { domain: DOMAIN }));
   assert.equal(results.filter((result) => result.outcome === "失敗した").length, 1);
   assert.equal(results.filter((result) => result.outcome === "作った").length, 3);
+});
+
+test("乱数のパスワードは、長くて、毎回違う", () => {
+  const a = randomPassword();
+  assert.match(a, /^[A-Za-z0-9_-]{48}$/);
+  assert.notEqual(a, randomPassword());
+});
+
+test("まとめて反映すると、結果の行と、知らせることが返る", async () => {
+  const forwarding = { addresses: [], keep: true };
+  const client = new FakeClient({ [`manual@${DOMAIN}`]: { memo: "", forwarding } });
+  const model = loadRepo(makeRepo()).model;
+  const result = await syncMail({ model, client, domain: DOMAIN, mode: "apply", allowDelete: true });
+  assert.equal(result.failed, false);
+  assert.equal(result.lines.length, 5);
+  assert.deepEqual(result.notices, ["- このリポジトリが作っていないアドレス: 何もしなかった"]);
+  assert.ok(!result.lines.join("\n").includes("manual"), "出力に、実際のアドレス名を書かない");
+
+  const plan2 = await syncMail({ model, client, domain: DOMAIN, mode: "plan" });
+  assert.deepEqual(plan2.lines, ["- このリポジトリが作っていないアドレス: 手で作られたものなので、何もしない"]);
+  assert.equal(client.calls.length, 4);
 });

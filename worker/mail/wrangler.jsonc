@@ -1,0 +1,22 @@
+// メールの反映の Worker（pami-mail）の設定。
+// エックスサーバーの鍵を持つ。外からの接続は受けない。動くのは、キューと、毎日の起動だけ。
+// アカウントの ID と、シークレットの値は、ここに書かない。
+{
+  "name": "pami-mail",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "triggers": {
+    // 毎日 6 時 17 分（日本時間）に、定義とエックスサーバーを照合する。
+    "crons": ["17 21 * * *"]
+  },
+  // 定義を読むことと、結果を GitHub に書くことは、受付の Worker に頼む。
+  "services": [{ "binding": "PAMI", "service": "pami", "entrypoint": "Internal" }],
+  "queues": {
+    "producers": [{ "binding": "MAIL", "queue": "pami-mail" }],
+    // 1 つずつ順に処理する。エックスサーバーへの反映が、同時に 2 つ動かないようにするため。
+    "consumers": [{ "queue": "pami-mail", "max_batch_size": 1, "max_concurrency": 1, "max_retries": 2 }]
+  }
+}

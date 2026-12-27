@@ -1,0 +1,22 @@
+// 受付の Worker（pami）の設定。
+// GitHub の Webhook を受け、Pull Request を検査する。エックスサーバーの鍵は持たない。
+// アカウントの ID と、シークレットの値は、ここに書かない。
+{
+  "name": "pami",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": {
+    // Webhook を受け付けるリポジトリ。ほかのリポジトリからの知らせは捨てる。
+    "GITHUB_REPOSITORY": "4rtofl/Pami"
+  },
+  "queues": {
+    "producers": [
+      { "binding": "JOBS", "queue": "pami-jobs" },
+      { "binding": "MAIL", "queue": "pami-mail" }
+    ],
+    "consumers": [{ "queue": "pami-jobs", "max_batch_size": 1, "max_retries": 2 }]
+  }
+}
