@@ -5,8 +5,9 @@ import { ALIAS_QUOTA_MB, INBOX_QUOTA_MB, MEMO_PREFIX } from "./config.mjs";
 import { desiredAccounts } from "./desired.mjs";
 
 // 乱数のパスワード。どこにも保存しない。Node でも Workers でも動くように、Web Crypto を使う。
+// エックスサーバーは、パスワードを 45 文字以内に限る。33 バイトの乱数は、44 文字になる。
 export function randomPassword() {
-  const bytes = crypto.getRandomValues(new Uint8Array(36));
+  const bytes = crypto.getRandomValues(new Uint8Array(33));
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 

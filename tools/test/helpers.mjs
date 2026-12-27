@@ -71,7 +71,8 @@ export class FakeClient {
     return [...this.accounts].map(([mail_address, account]) => ({ mail_address, memo: account.memo, quota_mb: account.quotaMb }));
   }
   async createAccount({ address, password, quotaMb, memo }) {
-    if (password.length < 32) throw new Error("パスワードが短い");
+    // エックスサーバーは、8 文字以上 45 文字以内だけを受け付ける。
+    if (password.length < 32 || password.length > 45) throw new Error("パスワードの長さが合わない");
     this.calls.push(["create", address]);
     this.accounts.set(address, { memo, quotaMb, forwarding: { addresses: [], keep: true }, password });
   }
