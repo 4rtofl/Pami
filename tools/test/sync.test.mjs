@@ -125,7 +125,7 @@ test("1つ失敗しても、残りを続ける", async () => {
 
 test("乱数のパスワードは、長くて、毎回違う", () => {
   const a = randomPassword();
-  assert.match(a, /^[A-Za-z0-9_-]{48}$/);
+  assert.match(a, /^[A-Za-z0-9_-]{44}$/);
   assert.notEqual(a, randomPassword());
 });
 
