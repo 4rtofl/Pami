@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "deploy:gateway": "wrangler deploy --config gateway/wrangler.jsonc",
-    "deploy:mail": "wrangler deploy --config mail/wrangler.jsonc"
+    "deploy:dns": "wrangler deploy --config dns/wrangler.jsonc",
+    "deploy:mail": "wrangler deploy --config mail/wrangler.jsonc",
+    "deploy:register": "wrangler deploy --config register/wrangler.jsonc"
   },
   "devDependencies": {
     "wrangler": "4.177.0"

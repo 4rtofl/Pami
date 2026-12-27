@@ -13,7 +13,11 @@
     "crons": ["17 21 * * *"]
   },
   // 定義を読むことと、結果を GitHub に書くことは、受付の Worker に頼む。
-  "services": [{ "binding": "PAMI", "service": "pami", "entrypoint": "Internal" }],
+  // サブドメインの DNS のレコードは、DNS 専用の Worker に頼む。
+  "services": [
+    { "binding": "PAMI", "service": "pami", "entrypoint": "Internal" },
+    { "binding": "DNS", "service": "pami-dns", "entrypoint": "Dns" }
+  ],
   "queues": {
     "producers": [{ "binding": "MAIL", "queue": "pami-mail" }],
     // 1 つずつ順に処理する。エックスサーバーへの反映が、同時に 2 つ動かないようにするため。

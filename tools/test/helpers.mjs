@@ -63,12 +63,58 @@ export function makeRepo(files = {}) {
 
 // エックスサーバーの代わりに、メモリーの中で動くもの。
 export class FakeClient {
-  constructor(accounts = {}) {
+  // subdomains は、「サブドメイン.ドメイン」からメモへの対応。
+  constructor(accounts = {}, subdomains = {}) {
     this.accounts = new Map(Object.entries(accounts));
+    this.subdomains = new Map(Object.entries(subdomains));
+    this.dkim = new Map();
     this.calls = [];
+    // 失敗させる操作の名前。
+    this.broken = new Set();
   }
-  async listAccounts() {
-    return [...this.accounts].map(([mail_address, account]) => ({ mail_address, memo: account.memo, quota_mb: account.quotaMb }));
+  fail(operation) {
+    if (this.broken.has(operation)) throw new Error(`エックスサーバーの API が失敗した（${operation}）`);
+  }
+  // 実際の API と同じく、その名前のドメインのアドレスだけを返す。アドレスが 1 つもないサブドメインは、見つからないと返す。
+  async listAccounts(domain) {
+    const found = [...this.accounts]
+      .filter(([address]) => address.endsWith(`@${domain}`))
+      .map(([mail_address, account]) => ({ mail_address, memo: account.memo, quota_mb: account.quotaMb }));
+    if (found.length === 0 && this.subdomains.has(domain)) {
+      throw Object.assign(new Error("見つからない"), { status: 404 });
+    }
+    return found;
+  }
+  async listSubdomains() {
+    return [...this.subdomains].map(([subdomain, memo]) => ({ subdomain, memo }));
+  }
+  async createSubdomain(fqdn, memo) {
+    this.fail("サブドメインの作成");
+    this.calls.push(["subdomain", fqdn]);
+    this.subdomains.set(fqdn, memo);
+  }
+  async deleteSubdomain(fqdn) {
+    this.calls.push(["delete-subdomain", fqdn]);
+    this.subdomains.delete(fqdn);
+  }
+  dkimRecord(fqdn) {
+    return { hostname: `default._domainkey.${fqdn}`, content: `v=DKIM1; k=rsa; p=${"A".repeat(300)}${fqdn.length}` };
+  }
+  async getDkim(fqdn) {
+    this.fail("DKIM の取得");
+    const enabled = this.dkim.get(fqdn) === true || !fqdn.includes(".", fqdn.indexOf(".") + 1);
+    return { enabled, record: enabled ? this.dkimRecord(fqdn) : null };
+  }
+  async enableDkim(fqdn) {
+    this.calls.push(["dkim", fqdn]);
+    this.dkim.set(fqdn, true);
+    return { enabled: true, record: this.dkimRecord(fqdn) };
+  }
+  async setPassword(address, password) {
+    this.fail("パスワードの変更");
+    if (password.length < 8 || password.length > 45) throw new Error("パスワードの長さが合わない");
+    this.calls.push(["password", address]);
+    this.accounts.get(address).password = password;
   }
   async createAccount({ address, password, quotaMb, memo }) {
     // エックスサーバーは、8 文字以上 45 文字以内だけを受け付ける。

@@ -3,6 +3,7 @@
 // - main に定義が入ったとき（apply）と、毎日（reconcile）に、定義をエックスサーバーに反映する。
 // - 外からの接続は受けない。動くきっかけは、キューと、毎日の起動だけ。
 // - GitHub の鍵は持たない。定義を読むことと、結果を書くことは、受付の Worker（env.PAMI）に頼む。
+// - DNS の鍵も持たない。サブドメインの DNS のレコードは、DNS 専用の Worker（env.DNS）に頼む。
 //
 // 反映するのは、いつも main の今の定義。キューの中身は「反映せよ」という合図だけで、定義は入っていない。
 // 古い合図があとから届いても、古い定義に戻ることはない。
@@ -53,6 +54,7 @@ export function createMail(deps = {}) {
     const result = await syncMail({
       model: repo.model,
       client: makeXserver(env),
+      dns: env.DNS ? { sync: (request) => env.DNS.sync(request) } : null,
       domain: MAIL_DOMAIN,
       nameMap,
       mode: "apply",

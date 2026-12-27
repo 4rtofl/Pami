@@ -23,6 +23,9 @@ export class FakeGitHub {
     this.checkRuns = [];
     this.requests = [];
     this.blobs = new Map();
+    this.reviews = new Map(); // Pull Request の番号 → レビューの配列
+    this.history = new Map(); // パス → そのファイルを変えたコミット（新しい順）
+    this.commitPulls = new Map(); // コミット → そのコミットを入れた Pull Request の配列
     this.down = false;
   }
 
@@ -75,6 +78,19 @@ export class FakeGitHub {
       return json([...this.pulls.values()].filter((pull) => pull.state === "open").map((pull) => ({ number: pull.number })));
     }
     if ((match = path.match(/^\/pulls\/(\d+)$/))) return json(this.pulls.get(Number(match[1])));
+    if ((match = path.match(/^\/pulls\/(\d+)\/reviews$/))) {
+      const page = Number(searchParams.get("page") ?? 1);
+      return json((this.reviews.get(Number(match[1])) ?? []).slice((page - 1) * 100, page * 100));
+    }
+    if (path === "/commits" && method === "GET") {
+      return json((this.history.get(searchParams.get("path")) ?? []).map((sha) => ({ sha })));
+    }
+    if ((match = path.match(/^\/commits\/([^/]+)\/pulls$/))) return json(this.commitPulls.get(match[1]) ?? []);
+    if ((match = path.match(/^\/contents\/(.+)$/))) {
+      const value = this.commits.get(searchParams.get("ref"))?.[match[1]];
+      if (typeof value !== "string") return json({ type: "symlink" });
+      return json({ type: "file", encoding: "base64", content: Buffer.from(value, "utf8").toString("base64") });
+    }
     if ((match = path.match(/^\/pulls\/(\d+)\/files$/))) {
       const page = Number(searchParams.get("page") ?? 1);
       return json(this.pulls.get(Number(match[1])).files.slice((page - 1) * 100, page * 100));
