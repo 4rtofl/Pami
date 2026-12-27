@@ -1,0 +1,19 @@
+# Pull Request の承認のレベルを決める規則。
+# 決まりの説明は docs/approval.md にある。
+#
+# - 変更されたファイルのパスを、rules に上から順に当てる。最初に当てはまった規則のレベルを使う。
+# - どの規則にも当てはまらないパスは、default のレベルになる。
+# - Pull Request のレベルは、すべてのファイルのレベルのうち、いちばん高いものになる。
+# - {applicant} は、申請者の GitHub のユーザー名（小文字）に置き換わる。
+# - * は「/」を除く文字の並びに、** は「/」を含む文字の並びに当てはまる。
+
+rules:
+  - { path: "members/{applicant}/**", level: 0 }
+  - { path: "members/**",             level: 2 }
+  - { path: "level1/**",              level: 1 }
+  - { path: "level2/**",              level: 2 }
+  - { path: "docs/approval.md",       level: 2 }
+  - { path: "docs/**",                level: 1 }
+  - { path: "README.md",              level: 1 }
+
+default: 2
