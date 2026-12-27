@@ -43,6 +43,33 @@
 
 > 現在は構築中なので、承認を必須にしていません。どの Pull Request も、申請者がそのままマージできます。各サービスを書き換えられる鍵をこのリポジトリに入れる前に、`main` の保護ルールを有効にします。
 
+## 仕組み
+
+| 置き場所 | 内容 |
+|---|---|
+| `members.json` | メンバーの一覧 |
+| `levels.json` | ファイルごとの承認のレベル |
+| `mail/` | メールの定義ファイル |
+| `tools/` | 定義ファイルの検査と、エックスサーバーへの反映 |
+| `.github/workflows/check.yml` | Pull Request の検査。シークレットは使いません |
+| `.github/workflows/mail.yml` | `main` に入った定義の反映と、毎日の照合 |
+
+定義ファイルを変えたら、Pull Request を出す前に、手元で検査できます。Node.js（20 以上）だけで動きます。
+
+```
+node tools/format.mjs   # 決まった整形に直す
+node tools/check.mjs    # 定義ファイルを検査する
+node --test             # テストを走らせる
+```
+
+反映に使う鍵は、`main` からしか使えない Environment（`production`）のシークレットに置きます。
+
+| シークレット | 内容 |
+|---|---|
+| `XSERVER_API_KEY` | エックスサーバーの API キー |
+| `XSERVER_SERVER_NAME` | エックスサーバーのサーバー名 |
+| `MAIL_ADDRESS_NAMES` | 用途の名前から実際のアドレス名への対応表（JSON）。なくてもかまいません |
+
 ## このリポジトリは公開されています
 
 次のものはコミットしないでください。

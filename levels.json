@@ -1,14 +1,41 @@
 {
   "default": 3,
   "rules": [
-    { "level": 0, "path": "*/members/{applicant}.json" },
-    { "level": 1, "path": "*/members/{member}.json" },
-    { "level": 2, "path": "mail/subdomains.json" },
-    { "level": 3, "path": "mail/admin.json" },
-    { "level": 3, "path": "mail/revocations.json" },
-    { "level": 3, "path": "members.json" },
-    { "level": 3, "path": "docs/approval.md" },
-    { "level": 2, "path": "docs/**" },
-    { "level": 2, "path": "README.md" }
+    {
+      "level": 0,
+      "path": "*/members/{applicant}.json"
+    },
+    {
+      "level": 1,
+      "path": "*/members/{member}.json"
+    },
+    {
+      "level": 2,
+      "path": "mail/subdomains.json"
+    },
+    {
+      "level": 3,
+      "path": "mail/admin.json"
+    },
+    {
+      "level": 3,
+      "path": "mail/revocations.json"
+    },
+    {
+      "level": 3,
+      "path": "members.json"
+    },
+    {
+      "level": 3,
+      "path": "docs/approval.md"
+    },
+    {
+      "level": 2,
+      "path": "docs/**"
+    },
+    {
+      "level": 2,
+      "path": "README.md"
+    }
   ]
 }

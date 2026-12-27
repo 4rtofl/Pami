@@ -1,0 +1,46 @@
+# Pull Request の定義ファイルを検査する。
+# シークレットは使わない。外の人の Pull Request でも、同じように動く。
+name: 検査
+
+on:
+  pull_request:
+
+# 途中のコマンドが失敗したら、そこで止める。
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 変更後と変更前のファイルを取り出す
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          # GITHUB_SHA は、Pull Request を main に取り込んだ結果のコミット。その1つ目の親が、変更前の main。
+          git init -q head
+          cd head
+          git fetch -q --depth 2 "https://github.com/${REPO}.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git worktree add -q ../base HEAD^1
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+
+      - name: テスト
+        working-directory: head
+        run: node --test
+
+      - name: 定義ファイルの検査と、操作の一覧
+        env:
+          APPLICANT_ID: ${{ github.event.pull_request.user.id }}
+        run: |
+          # 検査のスクリプトは、変更前（main）のものを使う。Pull Request の中で書き換えても、検査は変わらない。
+          tool=base/tools/check.mjs
+          [ -f "$tool" ] || tool=head/tools/check.mjs
+          node "$tool" --root head --base base \
+            --applicant-id "$APPLICANT_ID" --changed "$RUNNER_TEMP/changed.txt" \
+            --summary "$GITHUB_STEP_SUMMARY"
