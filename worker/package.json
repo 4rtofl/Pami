@@ -1,0 +1,12 @@
+{
+  "name": "pami-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy:gateway": "wrangler deploy --config gateway/wrangler.jsonc",
+    "deploy:mail": "wrangler deploy --config mail/wrangler.jsonc"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

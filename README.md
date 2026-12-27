@@ -65,7 +65,22 @@ node tools/check.mjs    # 定義ファイルを検査する
 node --test             # テストを走らせる
 ```
 
-鍵は、Worker のシークレットに置きます。GitHub には置きません。
+Worker のデプロイには、wrangler を使います。受付の Worker を先にデプロイします。
+
+```
+cd worker
+npm ci
+npm run deploy:gateway   # 受付の Worker（pami）
+npm run deploy:mail      # メールの反映の Worker（pami-mail）
+```
+
+鍵は、Worker のシークレットに置きます。GitHub には置きません。値は、コマンドを実行したあとに入力します。
+
+```
+cd worker
+npx wrangler secret put GITHUB_APP_ID --config gateway/wrangler.jsonc
+npx wrangler secret put XSERVER_API_KEY --config mail/wrangler.jsonc
+```
 
 | Worker | シークレット | 内容 |
 |---|---|---|
