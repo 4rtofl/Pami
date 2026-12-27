@@ -3,7 +3,7 @@ import { symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseCanonical } from "../lib/canonical.mjs";
-import { loadRepo } from "../lib/repo.mjs";
+import { loadRepo } from "../lib/files.mjs";
 import { box, makeRepo } from "./helpers.mjs";
 
 const errorsOf = (files, options) => loadRepo(makeRepo(files), options).errors;

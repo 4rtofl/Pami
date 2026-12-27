@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { diffOperations } from "../lib/operations.mjs";
-import { loadRepo } from "../lib/repo.mjs";
+import { loadRepo } from "../lib/files.mjs";
 import { box, makeRepo } from "./helpers.mjs";
 
 const model = (files) => loadRepo(makeRepo(files), { allowSubdomains: true }).model;

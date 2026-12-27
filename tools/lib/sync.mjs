@@ -1,12 +1,13 @@
 // あるべきアカウントの一覧と、エックスサーバーの今の状態を比べて、直す。
 // 出力に使うのは、用途の名前（label）だけ。実際のアドレス名は出さない。
 
-import { randomBytes } from "node:crypto";
 import { ALIAS_QUOTA_MB, INBOX_QUOTA_MB, MEMO_PREFIX } from "./config.mjs";
+import { desiredAccounts } from "./desired.mjs";
 
-// 乱数のパスワード。どこにも保存しない。
+// 乱数のパスワード。どこにも保存しない。Node でも Workers でも動くように、Web Crypto を使う。
 export function randomPassword() {
-  return randomBytes(36).toString("base64url");
+  const bytes = crypto.getRandomValues(new Uint8Array(36));
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
 function sameAddresses(a, b) {
@@ -78,7 +79,11 @@ export async function apply(client, actions, { allowDelete = false } = {}) {
         results.push({ ...action, outcome: "作った" });
       } else if (action.type === "forwarding") {
         await client.setForwarding(action.address, action.forwarding);
-        results.push({ ...action, outcome: "転送先を定義に合わせた" });
+        results.push({
+          ...action,
+          // 定義にない転送先があったことは、直したあとの結果にも残す。人に知らせるため。
+          outcome: action.drift ? "定義にない転送先があったので、上書きした" : "転送先を定義に合わせた",
+        });
       } else if (action.type === "delete") {
         if (allowDelete) {
           await client.deleteAccount(action.address);
@@ -106,4 +111,43 @@ export function describe(action) {
     unmanaged: "手で作られたものなので、何もしない",
   }[action.type];
   return `${action.label}: ${action.outcome ?? what}${action.error ? `（${action.error}）` : ""}`;
+}
+
+// 定義とサーバーを比べ、mode が "apply" なら直す。
+// lines は結果の行、notices は人に知らせること、failed は失敗があったかどうか。どれも、用途の名前だけを書く。
+export async function syncMail({ model, client, domain, nameMap = {}, mode, allowDelete = false }) {
+  const desired = desiredAccounts(model, { domain, nameMap });
+  const lines = [];
+  const notices = desired.errors.map((error) => `- ${error}`);
+  let failed = false;
+  try {
+    const actions = await plan(client, desired.accounts, { domain });
+    const results = mode === "apply" ? await apply(client, actions, { allowDelete }) : actions;
+    if (results.length === 0) lines.push("- 定義と同じなので、直すことはない");
+    for (const result of results) {
+      lines.push(`- ${describe(result)}`);
+      if (result.outcome === "失敗した") failed = true;
+      if (result.drift || result.type === "unmanaged" || result.type === "orphan-inbox" || result.outcome === "失敗した") {
+        notices.push(`- ${describe(result)}`);
+      }
+    }
+  } catch (error) {
+    lines.push(`- ${error.message}`);
+    notices.push(`- ${error.message}`);
+    failed = true;
+  }
+  for (const error of desired.errors) lines.push(`- ${error}`);
+  return { lines, notices, failed };
+}
+
+// 人に知らせる文面。
+export function noticeReport(notices) {
+  return [
+    "メールの照合で、知らせることが見つかりました。",
+    "",
+    ...notices,
+    "",
+    "ここには、用途の名前だけを書いています。実際のアドレスと転送先は、エックスサーバーの管理画面で確かめてください。",
+    "",
+  ].join("\n");
 }

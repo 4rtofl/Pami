@@ -1,5 +1,5 @@
 // エックスサーバーの API を呼ぶ。
-// 誤りの文面には、応答の本文を入れない。本文にはアドレスが入ることがあり、ログは公開されるため。
+// 誤りの文面には、応答の本文を入れない。本文にはアドレスが入ることがあり、文面は公開されるチェックの結果や Issue に出るため。
 
 const BASE = "https://api.xserver.ne.jp/v1/server";
 
@@ -17,7 +17,8 @@ function sleep(ms) {
 
 export class XserverClient {
   // intervalMs は、呼び出しの間隔。API の上限（1分に 60 回）に収めるためのもの。
-  constructor({ apiKey, serverName, fetchImpl = fetch, intervalMs = 1100 }) {
+  // fetch をそのまま持つと、Workers では呼び出せない。包んで持つ。
+  constructor({ apiKey, serverName, fetchImpl = (...args) => fetch(...args), intervalMs = 1100 }) {
     if (!apiKey || !serverName) throw new Error("XSERVER_API_KEY と XSERVER_SERVER_NAME が要る");
     this.apiKey = apiKey;
     this.serverName = serverName;

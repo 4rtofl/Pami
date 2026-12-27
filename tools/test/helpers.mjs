@@ -30,9 +30,8 @@ export function box(overrides = {}) {
   return { aliases: [], password_generation: 0, stopped_aliases: [], subdomain_aliases: {}, ...overrides };
 }
 
-// files には、既定の内容を置き換えるものを渡す。値が文字列ならそのまま、そうでなければ整形して書く。
-export function makeRepo(files = {}) {
-  const root = mkdtempSync(join(tmpdir(), "pami-test-"));
+// 既定の定義ファイル。files には、置き換えるものを渡す。値が文字列ならそのまま、null なら置かない。
+export function defaultFiles(files = {}) {
   const all = {
     "members.json": { members: MEMBERS },
     "levels.json": LEVELS,
@@ -44,10 +43,47 @@ export function makeRepo(files = {}) {
     "mail/members/carol.json": box(),
     ...files,
   };
+  const result = {};
   for (const [path, value] of Object.entries(all)) {
     if (value === null) continue;
+    result[path] = typeof value === "string" ? value : canonical(value);
+  }
+  return result;
+}
+
+// 既定の定義ファイルを、一時フォルダーに書く。
+export function makeRepo(files = {}) {
+  const root = mkdtempSync(join(tmpdir(), "pami-test-"));
+  for (const [path, text] of Object.entries(defaultFiles(files))) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), typeof value === "string" ? value : canonical(value));
+    writeFileSync(join(root, path), text);
   }
   return root;
+}
+
+// エックスサーバーの代わりに、メモリーの中で動くもの。
+export class FakeClient {
+  constructor(accounts = {}) {
+    this.accounts = new Map(Object.entries(accounts));
+    this.calls = [];
+  }
+  async listAccounts() {
+    return [...this.accounts].map(([mail_address, account]) => ({ mail_address, memo: account.memo, quota_mb: account.quotaMb }));
+  }
+  async createAccount({ address, password, quotaMb, memo }) {
+    if (password.length < 32) throw new Error("パスワードが短い");
+    this.calls.push(["create", address]);
+    this.accounts.set(address, { memo, quotaMb, forwarding: { addresses: [], keep: true }, password });
+  }
+  async deleteAccount(address) {
+    this.calls.push(["delete", address]);
+    this.accounts.delete(address);
+  }
+  async getForwarding(address) {
+    return this.accounts.get(address).forwarding;
+  }
+  async setForwarding(address, forwarding) {
+    this.calls.push(["forwarding", address]);
+    this.accounts.get(address).forwarding = forwarding;
+  }
 }

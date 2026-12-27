@@ -2,8 +2,9 @@
 // 決まりは docs/approval.md と docs/email.md にある。
 // ここで読むのは、ファイルごとに決まった項目だけ。決まっていない項目があれば、誤りにする。
 
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+// ファイルの読み方は決めない。パスから中身への対応（Map）を受け取る。
+// 手元のフォルダーから読むときは files.mjs、GitHub から読むときは worker/src/github.mjs が、この対応を作る。
+
 import { parseCanonical } from "./canonical.mjs";
 
 // メンバーのファイルには書けない名前。docs/email.md の「予約した名前」。
@@ -30,21 +31,23 @@ function isCount(value) {
   return Number.isInteger(value) && value >= 0;
 }
 
-// ふつうのファイルだけを読む。シンボリックリンクは読まない。
-function readJson(root, path, errors) {
-  const full = join(root, path);
-  let stat;
-  try {
-    stat = lstatSync(full);
-  } catch {
+// 定義ファイルとして読むパス。
+export function isDefinitionPath(path) {
+  return path === "members.json" || path === "levels.json" || path === "mail" || path.startsWith("mail/");
+}
+
+// ふつうのファイルだけを読む。中身が null のものは、シンボリックリンクなどの、ふつうのファイルではないもの。
+function readJson(files, path, errors) {
+  if (!files.has(path)) {
     errors.push(`${path}: ファイルがない`);
     return null;
   }
-  if (!stat.isFile()) {
+  const text = files.get(path);
+  if (text === null) {
     errors.push(`${path}: ふつうのファイルではない（シンボリックリンクやフォルダーは置けない）`);
     return null;
   }
-  const result = parseCanonical(readFileSync(full, "utf8"));
+  const result = parseCanonical(text);
   if (result.error) {
     errors.push(`${path}: ${result.error}`);
     return null;
@@ -185,33 +188,19 @@ function checkBox(value, path, errors) {
 }
 
 // mail/ の下にあるものの一覧。決まったファイル以外があれば誤りにする。
-function listMailFiles(root, errors) {
-  const found = [];
-  const walk = (dir) => {
-    let entries;
-    try {
-      entries = readdirSync(join(root, dir), { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const path = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) walk(path);
-      else found.push(path);
-    }
-  };
-  walk("mail");
-  return found.sort();
+function listMailFiles(files) {
+  return [...files.keys()].filter((path) => path === "mail" || path.startsWith("mail/")).sort();
 }
 
 // 定義ファイルを読み、検査する。errors が空なら、model を使ってよい。
-export function loadRepo(root, options = {}) {
+// files は、パスから中身（文字列。ふつうのファイルでなければ null）への対応。
+export function loadDefinitions(files, options = {}) {
   const allowSubdomains = options.allowSubdomains ?? false;
   const errors = [];
 
-  const membersJson = readJson(root, "members.json", errors);
+  const membersJson = readJson(files, "members.json", errors);
   const members = membersJson ? checkMembers(membersJson, errors) : [];
-  const levelsJson = readJson(root, "levels.json", errors);
+  const levelsJson = readJson(files, "levels.json", errors);
   const levels = levelsJson ? checkLevels(levelsJson, errors) : null;
 
   const expected = [
@@ -220,23 +209,23 @@ export function loadRepo(root, options = {}) {
     "mail/subdomains.json",
     ...members.map((member) => `mail/members/${member.name}.json`),
   ].sort();
-  for (const path of listMailFiles(root, errors)) {
+  for (const path of listMailFiles(files)) {
     if (!expected.includes(path)) errors.push(`${path}: 決まっていないファイルである`);
   }
 
-  const adminJson = readJson(root, "mail/admin.json", errors);
+  const adminJson = readJson(files, "mail/admin.json", errors);
   const admin = adminJson ? checkBox(adminJson, "mail/admin.json", errors) : null;
 
   const boxes = {};
   for (const member of members) {
     const path = `mail/members/${member.name}.json`;
-    const json = readJson(root, path, errors);
+    const json = readJson(files, path, errors);
     const box = json ? checkBox(json, path, errors) : null;
     if (box) boxes[member.name] = box;
   }
 
   let subdomains = [];
-  const subdomainsJson = readJson(root, "mail/subdomains.json", errors);
+  const subdomainsJson = readJson(files, "mail/subdomains.json", errors);
   if (subdomainsJson && checkKeys(subdomainsJson, ["subdomains"], "mail/subdomains.json", errors)) {
     if (checkNames(subdomainsJson.subdomains, "mail/subdomains.json の subdomains", errors)) {
       subdomains = subdomainsJson.subdomains;
@@ -247,7 +236,7 @@ export function loadRepo(root, options = {}) {
   }
 
   let revocations = {};
-  const revocationsJson = readJson(root, "mail/revocations.json", errors);
+  const revocationsJson = readJson(files, "mail/revocations.json", errors);
   if (revocationsJson) {
     const inboxes = [ADMIN, ...members.map((member) => member.name)];
     if (checkKeys(revocationsJson, inboxes, "mail/revocations.json", errors)) {
