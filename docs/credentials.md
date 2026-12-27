@@ -2,7 +2,7 @@
 
 パスワードなどの認証情報は、PermissionBot が、申請したメンバーと Discord の DM でやり取りする。メンバーが値を決めて入力する場合も、発行された値をメンバーが受け取る場合も、同じである。値を各サービスに登録するのは、PermissionBot ではなく、登録用の Worker である。これは、メール、GitHub、Discord、Cloudflare、AWS のどのリソースにも共通する決まりである。
 
-> 現在は設計中です。PermissionBot と登録用の Worker は、まだ作っていません。
+> 現在は構築中です。PermissionBot と登録用の Worker は、まだ作っていません。
 
 ## 考え方
 
@@ -73,7 +73,7 @@
 
 - Discord から届いた通知の署名を確かめる。
 - GitHub Actions から届いた申請の通知も、署名を確かめる。
-- GitHub のユーザー名と Discord のユーザー ID の対応は、シークレットに置く。
+- GitHub のアカウントの ID と Discord のユーザー ID の対応は、シークレットに置く。
 - 値は、渡し終えたら捨てる。
 
 ### 登録用の Worker
