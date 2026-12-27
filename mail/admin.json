@@ -1,5 +1,7 @@
 {
-  "aliases": [],
+  "aliases": [
+    "cloudflare"
+  ],
   "password_generation": 0,
   "stopped_aliases": [],
   "subdomain_aliases": {}
