@@ -27,7 +27,10 @@
       "parameters": {
         "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": false,
-        "required_status_checks": [{ "context": "Pami の検査" }, { "context": "Pami の承認" }]
+        "required_status_checks": [
+          { "context": "Pami の検査", "integration_id": 6415753 },
+          { "context": "Pami の承認", "integration_id": 6415753 }
+        ]
       }
     }
   ],

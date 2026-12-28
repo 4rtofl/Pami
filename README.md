@@ -2,7 +2,7 @@
 
 4rtofl で使っている GitHub・Discord・Cloudflare・AWS・エックスサーバーの権限を、このリポジトリで管理します。
 
-> 現在は構築中です。メールのアドレスの反映だけが動いています。
+> 現在は構築中です。メールのアドレスの反映と、承認の判定が動いています。
 
 ## 基本の考え方
 
@@ -41,7 +41,7 @@
 - 1つの Pull Request に複数の操作を入れると、いちばん高いレベルとして扱います。レベル1の操作が入っていれば、そのメンバー本人の承認も要ります。
 - 承認のあとに新しい変更を push すると、承認はやり直しになります。
 
-> 現在は構築中なので、承認を必須にしていません。どの Pull Request も、申請者がそのままマージできます。承認がそろっているかどうかは、チェックの結果「Pami の承認」に表示されます。
+> 承認は必須です。チェックの結果「Pami の検査」と「Pami の承認」が成功していない Pull Request は、マージできません。足りない承認は、「Pami の承認」に表示されます。
 
 ## 仕組み
 
@@ -114,10 +114,10 @@ Pull Request の説明、Issue、チェックの結果も公開されます。�
 
 ## ブランチ保護
 
-`main` の保護ルールは、2つ置いています。構築中の今は、どちらも GitHub に読み込んでいません。
+`main` の保護ルールは、2つ置いています。GitHub に読み込んであるのは、1つ目です。
 
-- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。承認を必須にするときは、こちらを使います。あわせて、受付の Worker の設定（`APPROVAL_MODE`）を `enforce` に変えます。
-- [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json): すべての Pull Request に1人の承認を求めます。受付の Worker が止まったときの代わりに使います。
+- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。条件にするチェックは、PamiApp が付けたものに限ります。受付の Worker の設定（`APPROVAL_MODE`）は、`enforce` にしています。
+- [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json): すべての Pull Request に1人の承認を求めます。受付の Worker が止まったときに、1つ目の代わりに使います。
 
 Settings → Rules → Rulesets → New ruleset → Import a ruleset で読み込めます。
 
