@@ -12,8 +12,8 @@
     // Webhook を受け付けるリポジトリ。ほかのリポジトリからの知らせは捨てる。
     "GITHUB_REPOSITORY": "4rtofl/Pami",
     // 承認が足りないときの扱い。"report" は表示だけ、"enforce" はチェックを失敗にする。
-    // 承認を必須にするときは、"enforce" にして、main の保護ルールで「Pami の承認」を必須にする。
-    "APPROVAL_MODE": "report"
+    // "enforce" にして、main の保護ルールで「Pami の承認」を必須にしてある。
+    "APPROVAL_MODE": "enforce"
   },
   "queues": {
     "producers": [
