@@ -96,7 +96,7 @@ npx wrangler secret put XSERVER_API_KEY --config mail/wrangler.jsonc
 | `pami-mail` | `MAIL_ADDRESS_NAMES` | 用途の名前から実際のアドレス名への対応表（JSON）。なくてもかまいません |
 | `pami-dns` | `CLOUDFLARE_API_TOKEN` | 4rtofl.org の DNS の編集だけができる、Cloudflare の API トークン |
 | `pami-dns` | `CLOUDFLARE_ZONE_ID` | 4rtofl.org のゾーンの ID |
-| `pami-mail-register` | `XSERVER_API_KEY` | エックスサーバーの API キー |
+| `pami-mail-register` | `XSERVER_API_KEY` | エックスサーバーの API キー。`pami-mail` と同じキーを入れます |
 | `pami-mail-register` | `XSERVER_SERVER_NAME` | エックスサーバーのサーバー名 |
 
 ## このリポジトリは公開されています
