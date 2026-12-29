@@ -114,6 +114,7 @@ npx wrangler secret put XSERVER_API_KEY --config mail/wrangler.jsonc
 | `pami-bot` | `DISCORD_APPLICATION_ID` | Discord に登録した PamiBot の ID |
 | `pami-bot` | `DISCORD_BOT_TOKEN` | PamiBot の鍵。DM の送信と、コマンドの登録に使います |
 | `pami-bot` | `MEMBER_DISCORD_IDS` | GitHub のアカウントの ID から Discord のユーザー ID への対応表（JSON） |
+| `pami-bot` | `MAIL_SERVER_NAME` | メールアプリに設定する、エックスサーバーのホスト名。`pami-autoconfig` と同じ値を入れます。なくてもかまいません |
 | `pami-autoconfig` | `MAIL_SERVER_NAME` | メールアプリに設定する、エックスサーバーのホスト名 |
 
 ## このリポジトリは公開されています
