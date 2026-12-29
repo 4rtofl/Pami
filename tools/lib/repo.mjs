@@ -18,6 +18,10 @@ export const RESERVED_NAMES = [
   "webmaster",
 ];
 
+// メールのサブドメインには使えない名前。メール以外の用途で、4rtofl.org の下に置いている。
+// autoconfig は、メールアプリの自動設定を返す Worker の名前。docs/email.md の「サブドメインのアドレス」。
+export const RESERVED_SUBDOMAINS = ["autoconfig"];
+
 export const ADMIN = "admin";
 
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -227,7 +231,11 @@ export function loadDefinitions(files) {
   const subdomainsJson = readJson(files, "mail/subdomains.json", errors);
   if (subdomainsJson && checkKeys(subdomainsJson, ["subdomains"], "mail/subdomains.json", errors)) {
     if (checkNames(subdomainsJson.subdomains, "mail/subdomains.json の subdomains", errors)) {
-      subdomains = subdomainsJson.subdomains;
+      const reserved = subdomainsJson.subdomains.filter((name) => RESERVED_SUBDOMAINS.includes(name));
+      for (const name of reserved) {
+        errors.push(`mail/subdomains.json: サブドメイン「${name}」は、メール以外の用途で使っている`);
+      }
+      if (reserved.length === 0) subdomains = subdomainsJson.subdomains;
     }
   }
 
