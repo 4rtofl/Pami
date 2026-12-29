@@ -67,7 +67,11 @@ node tools/check.mjs    # 定義ファイルを検査する
 node --test             # テストを走らせる
 ```
 
-Worker のデプロイには、wrangler を使います。ほかの Worker から呼ばれる Worker を、先にデプロイします。
+Worker は、`main` に変更が入ると、Cloudflare の Workers Builds が自動でデプロイします。4つの Worker を、それぞれこのリポジトリの `main` につないであります。ビルドが走るのは、`worker/` か `tools/` の下が変わったときだけです。`main` 以外のブランチは、ビルドしません。Pull Request のコードを、デプロイ用の鍵がある場所で動かさないためです。
+
+このために、Cloudflare の GitHub App（Cloudflare Workers and Pages）を、このリポジトリに入れています。この App は、このリポジトリのコードと設定を書き換える権限を持ちます。
+
+新しい Worker を足すときと、Workers Builds が使えないときは、wrangler で手元からデプロイします。ほかの Worker から呼ばれる Worker を、先にデプロイします。
 
 ```
 cd worker
