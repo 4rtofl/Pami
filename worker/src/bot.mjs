@@ -221,7 +221,11 @@ export function createBot(deps = {}) {
           await discord.sendDm(discordId, requestMessage(requests));
         } catch (error) {
           // DM を受け取らない設定のメンバーには、送れない。本人が、サーバーでコマンドを使う。
-          if (error.cannotDm) return false;
+          // 送れなかったことは、ログに残す。誰に送れなかったかは、書かない。
+          if (error.cannotDm) {
+            console.error("queue: DM を受け取らない設定のメンバーに、送れなかった");
+            return false;
+          }
           throw error;
         }
         return false;
