@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AUTODISCOVER_PATH, CONFIG_PATH, addressOf, configXml, createAutoconfig } from "../src/autoconfig.mjs";
+import {
+  AUTODISCOVER_JSON_PATH,
+  AUTODISCOVER_PATH,
+  CONFIG_PATH,
+  addressOf,
+  configXml,
+  createAutoconfig,
+} from "../src/autoconfig.mjs";
 
 const SERVER = "sv00000.mail.example";
 const ENV = { MAIL_SERVER_NAME: SERVER };
@@ -59,7 +66,7 @@ test("HEAD には、本文を付けない", async () => {
 });
 
 test("ほかのパスは 404、ほかのメソッドは 405", async () => {
-  for (const path of ["/", "/mail/config-v1.1.xml/", "/autodiscover/autodiscover.json", "/.well-known/autoconfig/mail/config-v1.1.xml"]) {
+  for (const path of ["/", "/mail/config-v1.1.xml/", "/autodiscover/autodiscover.jsonx", "/.well-known/autoconfig/mail/config-v1.1.xml"]) {
     assert.equal((await get(path)).status, 404, path);
   }
   const response = await get(CONFIG_PATH, { method: "POST" });
@@ -171,4 +178,59 @@ test("Outlook 向けのパスは、POST だけを受ける", async () => {
 
 test("サーバーの名前がなければ、Outlook にも設定を返さない", async () => {
   assert.equal((await post(outlookBody("alice@4rtofl.org"), { env: {} })).status, 503);
+});
+
+const json = async (path, options) => {
+  const response = await get(path, options);
+  return { status: response.status, type: response.headers.get("Content-Type"), body: await response.json() };
+};
+
+test("autodiscover.json は、AutodiscoverV1 に、XML の入り口の URL を返す", async () => {
+  for (const path of [
+    `${AUTODISCOVER_JSON_PATH}/v1.0/alice@4rtofl.org?Protocol=AutodiscoverV1`,
+    `${AUTODISCOVER_JSON_PATH}/v1.0/alice@4rtofl.org?Protocol=autodiscoverv1&RedirectCount=1`,
+    `${AUTODISCOVER_JSON_PATH}?Email=alice%404rtofl.org&Protocol=AutodiscoverV1`,
+    "/Autodiscover/Autodiscover.json/v1.0/alice@4rtofl.org?protocol=AutodiscoverV1",
+  ]) {
+    const answer = await json(path);
+    assert.equal(answer.status, 200, path);
+    assert.equal(answer.type, "application/json; charset=utf-8");
+    assert.deepEqual(answer.body, {
+      Protocol: "AutodiscoverV1",
+      Url: "https://autodiscover.4rtofl.org/autodiscover/autodiscover.xml",
+    });
+  }
+});
+
+test("autodiscover.json は、ActiveSync などの、持っていない種類に 404 を返す", async () => {
+  for (const protocol of ["ActiveSync", "Ews", "Imap", "REST"]) {
+    const answer = await json(`${AUTODISCOVER_JSON_PATH}/v1.0/alice@4rtofl.org?Protocol=${protocol}&RedirectCount=1`);
+    assert.equal(answer.status, 404, protocol);
+    assert.equal(answer.body.ErrorCode, "InvalidProtocol");
+    assert.ok(answer.body.ErrorMessage.includes(`'${protocol}'`));
+    assert.ok(answer.body.ErrorMessage.includes("Supported values are 'AutodiscoverV1'"));
+    assert.equal(answer.body.Url, undefined);
+  }
+  assert.equal((await json(`${AUTODISCOVER_JSON_PATH}/v1.0/alice@4rtofl.org`)).status, 404);
+});
+
+test("autodiscover.json の答えに、アドレスも、届いた値も、そのままは入れない", async () => {
+  const response = await get(`${AUTODISCOVER_JSON_PATH}/v1.0/alice@4rtofl.org?Protocol=%3Cscript%3E%22x`);
+  const text = await response.text();
+  assert.ok(!text.includes("alice"));
+  assert.ok(!text.includes("<"));
+  assert.equal(JSON.parse(text).ErrorMessage, "The given protocol value 'scriptx' is invalid. Supported values are 'AutodiscoverV1'");
+});
+
+test("autodiscover.json の URL は、届いた Host の値によらない", async () => {
+  const response = await autoconfig.fetch(
+    new Request(`https://evil.example${AUTODISCOVER_JSON_PATH}?Protocol=AutodiscoverV1`),
+    ENV,
+  );
+  assert.equal((await response.json()).Url, "https://autodiscover.4rtofl.org/autodiscover/autodiscover.xml");
+});
+
+test("autodiscover.json は、GET だけを受ける。サーバーの名前がなくても答える", async () => {
+  assert.equal((await post("x", { path: AUTODISCOVER_JSON_PATH })).status, 405);
+  assert.equal((await json(`${AUTODISCOVER_JSON_PATH}?Protocol=AutodiscoverV1`, { env: {} })).status, 200);
 });

@@ -6,6 +6,9 @@
 // - Outlook は、https://autodiscover.<ドメイン>/autodiscover/autodiscover.xml に、アドレスを POST で送る。
 //   ログインの名前として、送られたアドレスをそのまま返す。4rtofl.org のアドレスにだけ答える。
 //   Microsoft の資料には、IMAP と SMTP の書き方が載っていない。形式は、ほかのメールサービスが実際に返しているものに合わせた。
+// - Microsoft の自動検出のサービスは、先に autodiscover.json で、接続先を尋ねる。
+//   種類が AutodiscoverV1 のときだけ、上の autodiscover.xml の URL を返す。
+//   Exchange の同期（ActiveSync）などは持っていないので、ほかの種類には 404 を返す。
 // - アドレスは、覚えない。ログにも書かない。
 // - メールサーバーの名前は、リポジトリに書かない。シークレット MAIL_SERVER_NAME から読む。
 
@@ -13,6 +16,9 @@ import { MAIL_DOMAIN } from "../../tools/lib/config.mjs";
 
 export const CONFIG_PATH = "/mail/config-v1.1.xml";
 export const AUTODISCOVER_PATH = "/autodiscover/autodiscover.xml";
+export const AUTODISCOVER_JSON_PATH = "/autodiscover/autodiscover.json";
+// Outlook が問い合わせる名前。答えの URL に使う。届いた Host の値は、使わない。
+export const AUTODISCOVER_HOST = `autodiscover.${MAIL_DOMAIN}`;
 
 // Outlook が送る本文は、数百バイトである。大きな本文は、読まずに断る。
 const MAX_BODY = 4096;
@@ -74,6 +80,25 @@ export function autodiscoverXml(serverName, address) {
   );
 }
 
+// autodiscover.json への答え。形式は、Microsoft の入り口と、ほかのメールサーバーの実装に合わせた。
+// パスに付いたアドレスは、読まない。誰にでも同じ内容を返す。
+export function autodiscoverJson(protocol) {
+  if (String(protocol ?? "").toLowerCase() === "autodiscoverv1") {
+    return {
+      status: 200,
+      body: { Protocol: "AutodiscoverV1", Url: `https://${AUTODISCOVER_HOST}${AUTODISCOVER_PATH}` },
+    };
+  }
+  const name = String(protocol ?? "").replace(/[^0-9a-z]/gi, "").slice(0, 40);
+  return {
+    status: 404,
+    body: {
+      ErrorCode: "InvalidProtocol",
+      ErrorMessage: `The given protocol value '${name}' is invalid. Supported values are 'AutodiscoverV1'`,
+    },
+  };
+}
+
 function plain(body, status, headers = {}) {
   return new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8", ...headers } });
 }
@@ -81,11 +106,28 @@ function plain(body, status, headers = {}) {
 export function createAutoconfig() {
   return {
     async fetch(request, env) {
-      const path = new URL(request.url).pathname;
+      const url = new URL(request.url);
+      const path = url.pathname;
+      const lower = path.toLowerCase();
+
+      if (lower === AUTODISCOVER_JSON_PATH || lower.startsWith(`${AUTODISCOVER_JSON_PATH}/`)) {
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          return plain("method not allowed", 405, { Allow: "GET, HEAD" });
+        }
+        const answer = autodiscoverJson(url.searchParams.get("Protocol") ?? url.searchParams.get("protocol"));
+        return new Response(request.method === "HEAD" ? null : JSON.stringify(answer.body), {
+          status: answer.status,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
       const serverName = String(env.MAIL_SERVER_NAME ?? "").trim().toLowerCase();
 
       // Outlook は、パスの大文字と小文字を、決まった形では送らない。
-      if (path.toLowerCase() === AUTODISCOVER_PATH) {
+      if (lower === AUTODISCOVER_PATH) {
         if (request.method !== "POST") return plain("method not allowed", 405, { Allow: "POST" });
         if (!HOST_NAME.test(serverName)) return plain("not configured", 503);
         if (Number(request.headers.get("Content-Length") ?? 0) > MAX_BODY) return plain("too large", 413);
