@@ -561,7 +561,7 @@ Apple Mail は、どちらの自動設定も読まない。手で設定する。
 2. メンバーがメールアプリに設定し、送信と受信ができることを確かめる。ほかのアドレスを差出人にして送れるかどうかも確かめる。
 3. admin の受信箱のパスワードの発行を、実際に試す。試したあとは、「立ち上げのとき」の手順を使わない。
 4. DMARC を `p=quarantine` に上げる。
-5. 承認を必須にする。受付の Worker の設定（`APPROVAL_MODE`）を `enforce` に変える。`main` の保護ルールは、読み込んである。
+5. Cloudflare、Discord、GitHub の構築が終わったら、承認を必須にする。受付の Worker の設定（`APPROVAL_MODE`）を `enforce` に変える。`main` の保護ルールは、読み込んである。
 
 Worker は、Workers Builds で、`main` から自動でデプロイする。メールのための4つの Worker を、それぞれこのリポジトリの `main` につないである。PamiBot と自動設定の Worker は、まだつないでいないので、手元の端末からデプロイする。`main` 以外のブランチは、ビルドしない。手元の端末からデプロイするのは、新しい Worker を足すときと、Workers Builds が使えないときだけにする。
 
