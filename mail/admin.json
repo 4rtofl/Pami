@@ -4,5 +4,9 @@
   ],
   "password_generation": 0,
   "stopped_aliases": [],
-  "subdomain_aliases": {}
+  "subdomain_aliases": {
+    "pami": [
+      "discord"
+    ]
+  }
 }
