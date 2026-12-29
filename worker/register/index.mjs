@@ -44,7 +44,7 @@ export default {
   },
 };
 
-// PermissionBot だけが呼べる入り口。申請者は、GitHub のアカウントの ID で見分ける。
+// PamiBot だけが呼べる入り口。申請者は、GitHub のアカウントの ID で見分ける。
 export class Requests extends WorkerEntrypoint {
   pending(githubId) {
     return stub(this.env).pending(githubId);

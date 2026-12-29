@@ -16,6 +16,8 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Registrar"] }],
   "queues": {
+    // 受け付けた申請を、PamiBot に知らせる。
+    "producers": [{ "binding": "NOTICES", "queue": "pami-bot" }],
     // 1 つずつ順に処理する。
     "consumers": [{ "queue": "pami-register", "max_batch_size": 1, "max_concurrency": 1, "max_retries": 2 }]
   }

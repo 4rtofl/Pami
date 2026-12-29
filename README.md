@@ -19,7 +19,7 @@
 
 くわしい決まりは、[承認のレベル](docs/approval.md)に書いています。
 
-パスワードなどの認証情報は、Pull Request にもコミットにも書きません。やり取りが要るときは、PermissionBot が申請者に Discord の DM を送り、その中で入力したり、受け取ったりします。くわしい決まりは、[認証情報の受け渡し](docs/credentials.md)に書いています。
+パスワードなどの認証情報は、Pull Request にもコミットにも書きません。やり取りが要るときは、PamiBot が申請者に Discord の DM を送り、申請者は、自分にだけ見える画面で入力したり、受け取ったりします。くわしい決まりは、[認証情報の受け渡し](docs/credentials.md)に書いています。
 
 ## 申請と承認
 
@@ -55,6 +55,7 @@
 | `worker/mail/` | メールの反映の Worker（`pami-mail`）。`main` に入った定義をエックスサーバーに反映し、毎日照合します |
 | `worker/dns/` | DNS 専用の Worker（`pami-dns`）。サブドメインのメール用の DNS のレコードを直します |
 | `worker/register/` | メールの登録用の Worker（`pami-mail-register`）。受信箱のパスワードの失効、設定、発行を行います |
+| `worker/bot/` | PamiBot（`pami-bot`）。メンバーと、Discord で認証情報をやり取りします。まだデプロイしていません |
 
 検査と反映は、Cloudflare Workers で行います。GitHub Actions は使いません。
 外から接続を受けるのは、受付の Worker だけです。各サービスを操作する鍵は、外から届かない Worker に、1種類ずつ分けて持たせています。詳しくは [メールの仕様](docs/email.md) の「検査と反映の仕組み」にあります。
@@ -80,7 +81,10 @@ npm run deploy:gateway    # 受付の Worker（pami）
 npm run deploy:dns        # DNS 専用の Worker（pami-dns）
 npm run deploy:mail       # メールの反映の Worker（pami-mail）
 npm run deploy:register   # メールの登録用の Worker（pami-mail-register）
+npm run deploy:bot        # PamiBot（pami-bot）
 ```
+
+`pami-mail-register` は、キュー `pami-bot` に知らせを入れます。このキューは、先に作っておきます。
 
 鍵は、Worker のシークレットに置きます。GitHub には置きません。値は、コマンドを実行したあとに入力します。
 
@@ -102,12 +106,17 @@ npx wrangler secret put XSERVER_API_KEY --config mail/wrangler.jsonc
 | `pami-dns` | `CLOUDFLARE_ZONE_ID` | 4rtofl.org のゾーンの ID |
 | `pami-mail-register` | `XSERVER_API_KEY` | エックスサーバーの API キー。`pami-mail` と同じキーを入れます |
 | `pami-mail-register` | `XSERVER_SERVER_NAME` | エックスサーバーのサーバー名 |
+| `pami-bot` | `DISCORD_PUBLIC_KEY` | Discord に登録した PamiBot の公開鍵。届いた通知の署名を確かめます |
+| `pami-bot` | `DISCORD_APPLICATION_ID` | Discord に登録した PamiBot の ID |
+| `pami-bot` | `DISCORD_BOT_TOKEN` | PamiBot の鍵。DM の送信と、コマンドの登録に使います |
+| `pami-bot` | `MEMBER_DISCORD_IDS` | GitHub のアカウントの ID から Discord のユーザー ID への対応表（JSON） |
 
 ## このリポジトリは公開されています
 
 次のものはコミットしないでください。
 
 - メールアドレスなどの個人情報。エイリアスの実際のアドレス名と、転送先のアドレスを含みます
+- Discord のユーザー ID、サーバーの ID
 - AWS や Cloudflare のアカウント ID とゾーンの ID、エックスサーバーのサーバー ID
 - API トークン、鍵、パスワード
 
