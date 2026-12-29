@@ -11,9 +11,10 @@
   "vars": {
     // Webhook を受け付けるリポジトリ。ほかのリポジトリからの知らせは捨てる。
     "GITHUB_REPOSITORY": "4rtofl/Pami",
-    // 承認が足りないときの扱い。"report" は表示だけ、"enforce" はチェックを失敗にする。
-    // 構築中は "report" にしておく。承認を必須にするときは "enforce" に変える。
-    "APPROVAL_MODE": "report"
+    // 承認が足りないときの扱い。"maintain" は、構築や保守のあいだ、承認を必須にしないモードで、
+    // 足りない承認を表示するだけにする。"enforce" は、チェックを失敗にする。
+    // 構築中の今は "maintain" にしておく。承認を必須にするときは "enforce" に変える。
+    "APPROVAL_MODE": "maintain"
   },
   "queues": {
     "producers": [
