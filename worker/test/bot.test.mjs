@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COMMANDS, createBot, requestMessage, settingsLines } from "../src/bot.mjs";
+import { COMMANDS, createBot, requestMessage, settingsLines, setupMessage } from "../src/bot.mjs";
 import { verifyDiscordSignature } from "../src/discord.mjs";
 import { APPLICATION_ID, BOT_TOKEN, FakeDiscord } from "./fake-discord.mjs";
 
@@ -66,6 +66,7 @@ const issueRequest = { inbox: "admin", kind: "issue", generation: 1, expiresAt: 
 const inGuild = (id, rest) => ({ token: "tok", member: { user: { id } }, ...rest });
 const inDm = (id, rest) => ({ token: "tok", user: { id }, ...rest });
 const command = { type: 2, data: { name: "pami" } };
+const setupCommand = { type: 2, data: { name: "emailsetup" } };
 const click = (customId) => ({ type: 3, data: { custom_id: customId } });
 const submit = (value) => ({
   type: 5,
@@ -261,26 +262,64 @@ test("対応表が壊れていたら、誰も使えない", async () => {
   assert.ok((await context.send(inGuild("222", command))).body.data.content.includes("登録されていない"));
 });
 
-test("設定: コマンドの返事に、メールアプリに設定する値を足す。本人にだけ見せる", async () => {
-  // 申請がないとき。
-  const none = (await setup({ serverName: SERVER }).send(inGuild("222", command))).body;
-  assert.equal(none.data.flags, 64);
-  assert.ok(none.data.content.startsWith("受け付けている申請は、ありません。"));
-  for (const line of settingsLines(SERVER)) assert.ok(none.data.content.includes(line), line);
-  assert.ok(none.data.content.includes(`\`${SERVER}\`、ポート 993、SSL/TLS`));
-  assert.ok(none.data.content.includes(`\`${SERVER}\`、ポート 465、SSL/TLS、認証あり`));
-  assert.ok(none.data.content.includes("`@4rtofl.org` まで"));
+test("手順: /emailsetup で、パスワードを設定する手順と、メールアプリに設定する値を、本人に DM で送る", async () => {
+  const context = setup({ serverName: SERVER });
+  const { body } = await context.send(inGuild("222", setupCommand));
+  assert.deepEqual(body, { type: 5, data: { flags: 64 } });
+  assert.deepEqual(context.discord.dms, [{ userId: "222", message: setupMessage(SERVER) }]);
+  assert.deepEqual(context.discord.edits, [{ token: "tok", message: { content: "手順を、DM で送りました。" } }]);
+  // 申請は調べない。値も扱わない。
+  assert.deepEqual(context.calls, []);
 
-  // 申請があるとき。ボタンは、そのまま付く。
-  const some = (await setup({ serverName: SERVER, pending: { 2: [setRequest] } }).send(inDm("222", command))).body;
-  assert.equal(some.data.flags, 64);
-  assert.ok(some.data.content.startsWith(requestMessage([setRequest]).content));
-  assert.ok(some.data.content.includes(SERVER));
-  assert.deepEqual(some.data.components, requestMessage([setRequest]).components);
+  const content = context.discord.dms[0].message.content;
+  for (const part of ["mail/members/", "password_generation", "16 文字以上 45 文字以内", "24 時間", "`/pami`"]) {
+    assert.ok(content.includes(part), part);
+  }
+  for (const line of settingsLines(SERVER)) assert.ok(content.includes(line), line);
+  assert.ok(content.includes(`\`${SERVER}\`、ポート 993、SSL/TLS`));
+  assert.ok(content.includes(`\`${SERVER}\`、ポート 465、SSL/TLS、認証あり`));
+  assert.ok(content.length <= 2000, "Discord の 1 通の上限に収まる");
 
-  // 対応表にいない人には、見せない。
-  const stranger = (await setup({ serverName: SERVER }).send(inGuild("999", command))).body;
-  assert.ok(!stranger.data.content.includes(SERVER));
+  // DM の中でも使える。
+  await context.send(inDm("111", setupCommand));
+  assert.equal(context.discord.dms[1].userId, "111");
+});
+
+test("手順: 対応表にいない人には、送らない", async () => {
+  const context = setup({ serverName: SERVER });
+  const { body } = await context.send(inGuild("999", setupCommand));
+  assert.ok(body.data.content.includes("登録されていない"));
+  assert.deepEqual(context.discord.dms, []);
+  assert.deepEqual(context.discord.edits, []);
+});
+
+test("手順: DM を受け取らない設定のメンバーには、本人にだけ見える返事で見せる。ほかの失敗は、失敗と伝える", async () => {
+  const context = setup({ serverName: SERVER });
+  context.discord.refuse.set("222", 50007);
+  const { body } = await context.send(inGuild("222", setupCommand));
+  assert.deepEqual(body, { type: 5, data: { flags: 64 } });
+  assert.deepEqual(context.discord.dms, []);
+  const content = context.discord.edits[0].message.content;
+  assert.ok(content.startsWith("DM を送れなかったので、ここに表示します。"));
+  assert.ok(content.includes(setupMessage(SERVER).content));
+
+  context.discord.refuse.set("111", 50013);
+  await context.send(inGuild("111", setupCommand));
+  assert.ok(context.discord.edits[1].message.content.includes("処理に失敗しました"));
+  assert.ok(!context.discord.edits[1].message.content.includes(SERVER));
+});
+
+test("手順: サーバーの名前がないか、ホスト名でなければ、手順だけを送る", async () => {
+  for (const value of [undefined, "", "not a host", "mail.example`\n@everyone", "https://mail.example/", "localhost"]) {
+    const context = setup({ serverName: value });
+    await context.send(inGuild("222", setupCommand));
+    assert.deepEqual(context.discord.dms[0].message, setupMessage(null), String(value));
+    assert.ok(!context.discord.dms[0].message.content.includes("メールアプリに設定する値"));
+  }
+  // 前後の空白と、大文字は、直して使う。
+  const context = setup({ serverName: " SV00000.Mail.Example\n" });
+  await context.send(inGuild("222", setupCommand));
+  assert.deepEqual(context.discord.dms[0].message, setupMessage(SERVER));
 });
 
 test("設定: パスワードを設定した返事に、アドレスを入れた設定を足す。値は見せない", async () => {
@@ -298,20 +337,15 @@ test("設定: パスワードを設定した返事に、アドレスを入れた
   assert.equal(context.discord.edits[1].message.content, "設定できませんでした。受け付けている申請がない");
 });
 
-test("設定: サーバーの名前がないか、ホスト名でなければ、足さない", async () => {
-  for (const value of [undefined, "", "not a host", "mail.example`\n@everyone", "https://mail.example/", "localhost"]) {
-    const { body } = await setup({ serverName: value }).send(inGuild("222", command));
-    assert.equal(body.data.content, "受け付けている申請は、ありません。", String(value));
-  }
-  // 前後の空白と、大文字は、直して使う。
-  const { body } = await setup({ serverName: " SV00000.Mail.Example\n" }).send(inGuild("222", command));
-  assert.ok(body.data.content.includes(`\`${SERVER}\``));
-});
-
-test("設定: DM と、admin のパスワードの返事には、足さない", async () => {
+test("設定: /pami の返事、申請の DM、admin のパスワードの返事には、足さない", async () => {
   const context = setup({ serverName: SERVER, pending: { 2: [setRequest], 1: [issueRequest] } });
+  const some = (await context.send(inGuild("222", command))).body;
+  assert.equal(some.data.content, requestMessage([setRequest]).content);
+  const none = (await setup({ serverName: SERVER }).send(inGuild("222", command))).body;
+  assert.equal(none.data.content, "受け付けている申請は、ありません。");
+
   await context.bot.handle({ type: "request", githubId: 2 }, context.env);
   assert.deepEqual(context.discord.dms[0].message, requestMessage([setRequest]));
   await context.send(inDm("111", click("pami:issue")));
-  assert.ok(!JSON.stringify([context.discord.dms, context.discord.edits]).includes(SERVER));
+  assert.ok(!JSON.stringify([some, context.discord.dms, context.discord.edits]).includes(SERVER));
 });
