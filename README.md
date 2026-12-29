@@ -56,9 +56,10 @@
 | `worker/dns/` | DNS 専用の Worker（`pami-dns`）。サブドメインのメール用の DNS のレコードを直します |
 | `worker/register/` | メールの登録用の Worker（`pami-mail-register`）。受信箱のパスワードの失効、設定、発行を行います |
 | `worker/bot/` | PamiBot（`pami-bot`）。メンバーと、Discord で認証情報をやり取りします |
+| `worker/autoconfig/` | 自動設定の Worker（`pami-autoconfig`）。Thunderbird に、メールサーバーの設定を返します |
 
 検査と反映は、Cloudflare Workers で行います。GitHub Actions は使いません。
-外から接続を受けるのは、受付の Worker だけです。各サービスを操作する鍵は、外から届かない Worker に、1種類ずつ分けて持たせています。詳しくは [メールの仕様](docs/email.md) の「検査と反映の仕組み」にあります。
+外から接続を受けるのは、受付の Worker、PamiBot、自動設定の Worker です。各サービスを操作する鍵は、外から届かない Worker に、1種類ずつ分けて持たせています。詳しくは [メールの仕様](docs/email.md) の「検査と反映の仕組み」にあります。
 
 定義ファイルを変えたら、Pull Request を出す前に、手元で検査できます。Node.js（20 以上）だけで動きます。
 
@@ -68,7 +69,7 @@ node tools/check.mjs    # 定義ファイルを検査する
 node --test             # テストを走らせる
 ```
 
-Worker は、`main` に変更が入ると、Cloudflare の Workers Builds が自動でデプロイします。メールのための4つの Worker を、それぞれこのリポジトリの `main` につないであります。PamiBot は、まだつないでいないので、手元からデプロイします。ビルドが走るのは、`worker/` か `tools/` の下が変わったときだけです。`main` 以外のブランチは、ビルドしません。Pull Request のコードを、デプロイ用の鍵がある場所で動かさないためです。
+Worker は、`main` に変更が入ると、Cloudflare の Workers Builds が自動でデプロイします。メールのための4つの Worker を、それぞれこのリポジトリの `main` につないであります。PamiBot と自動設定の Worker は、まだつないでいないので、手元からデプロイします。ビルドが走るのは、`worker/` か `tools/` の下が変わったときだけです。`main` 以外のブランチは、ビルドしません。Pull Request のコードを、デプロイ用の鍵がある場所で動かさないためです。
 
 このために、Cloudflare の GitHub App（Cloudflare Workers and Pages）を、このリポジトリに入れています。この App は、このリポジトリのコードと設定を書き換える権限を持ちます。
 
@@ -82,9 +83,12 @@ npm run deploy:dns        # DNS 専用の Worker（pami-dns）
 npm run deploy:mail       # メールの反映の Worker（pami-mail）
 npm run deploy:register   # メールの登録用の Worker（pami-mail-register）
 npm run deploy:bot        # PamiBot（pami-bot）
+npm run deploy:autoconfig # 自動設定の Worker（pami-autoconfig）
 ```
 
 `pami-mail-register` は、キュー `pami-bot` に知らせを入れます。このキューは、先に作っておきます。
+
+`pami-autoconfig` をデプロイすると、Cloudflare が、`autoconfig.4rtofl.org` の DNS のレコードと証明書を作ります。
 
 鍵は、Worker のシークレットに置きます。GitHub には置きません。値は、コマンドを実行したあとに入力します。
 
@@ -110,6 +114,7 @@ npx wrangler secret put XSERVER_API_KEY --config mail/wrangler.jsonc
 | `pami-bot` | `DISCORD_APPLICATION_ID` | Discord に登録した PamiBot の ID |
 | `pami-bot` | `DISCORD_BOT_TOKEN` | PamiBot の鍵。DM の送信と、コマンドの登録に使います |
 | `pami-bot` | `MEMBER_DISCORD_IDS` | GitHub のアカウントの ID から Discord のユーザー ID への対応表（JSON） |
+| `pami-autoconfig` | `MAIL_SERVER_NAME` | メールアプリに設定する、エックスサーバーのホスト名 |
 
 ## このリポジトリは公開されています
 
