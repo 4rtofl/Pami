@@ -55,7 +55,7 @@
 | `worker/mail/` | メールの反映の Worker（`pami-mail`）。`main` に入った定義をエックスサーバーに反映し、毎日照合します |
 | `worker/dns/` | DNS 専用の Worker（`pami-dns`）。サブドメインのメール用の DNS のレコードを直します |
 | `worker/register/` | メールの登録用の Worker（`pami-mail-register`）。受信箱のパスワードの失効、設定、発行を行います |
-| `worker/bot/` | PamiBot（`pami-bot`）。メンバーと、Discord で認証情報をやり取りします。まだデプロイしていません |
+| `worker/bot/` | PamiBot（`pami-bot`）。メンバーと、Discord で認証情報をやり取りします |
 | `worker/autoconfig/` | 自動設定の Worker（`pami-autoconfig`）。Thunderbird に、メールサーバーの設定を返します |
 
 検査と反映は、Cloudflare Workers で行います。GitHub Actions は使いません。
@@ -69,7 +69,7 @@ node tools/check.mjs    # 定義ファイルを検査する
 node --test             # テストを走らせる
 ```
 
-Worker は、`main` に変更が入ると、Cloudflare の Workers Builds が自動でデプロイします。4つの Worker を、それぞれこのリポジトリの `main` につないであります。ビルドが走るのは、`worker/` か `tools/` の下が変わったときだけです。`main` 以外のブランチは、ビルドしません。Pull Request のコードを、デプロイ用の鍵がある場所で動かさないためです。
+Worker は、`main` に変更が入ると、Cloudflare の Workers Builds が自動でデプロイします。メールのための4つの Worker を、それぞれこのリポジトリの `main` につないであります。PamiBot と自動設定の Worker は、まだつないでいないので、手元からデプロイします。ビルドが走るのは、`worker/` か `tools/` の下が変わったときだけです。`main` 以外のブランチは、ビルドしません。Pull Request のコードを、デプロイ用の鍵がある場所で動かさないためです。
 
 このために、Cloudflare の GitHub App（Cloudflare Workers and Pages）を、このリポジトリに入れています。この App は、このリポジトリのコードと設定を書き換える権限を持ちます。
 
@@ -88,7 +88,7 @@ npm run deploy:autoconfig # 自動設定の Worker（pami-autoconfig）
 
 `pami-mail-register` は、キュー `pami-bot` に知らせを入れます。このキューは、先に作っておきます。
 
-`pami-autoconfig` をデプロイすると、Cloudflare が、`autoconfig.4rtofl.org` の DNS のレコードと証明書を作ります。この Worker は、Workers Builds につないでいないので、手元からデプロイします。
+`pami-autoconfig` をデプロイすると、Cloudflare が、`autoconfig.4rtofl.org` の DNS のレコードと証明書を作ります。
 
 鍵は、Worker のシークレットに置きます。GitHub には置きません。値は、コマンドを実行したあとに入力します。
 
