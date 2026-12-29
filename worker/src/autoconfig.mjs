@@ -13,6 +13,7 @@
 // - メールサーバーの名前は、リポジトリに書かない。シークレット MAIL_SERVER_NAME から読む。
 
 import { MAIL_DOMAIN } from "../../tools/lib/config.mjs";
+import { IMAP_PORT, SMTP_PORT, mailServerName } from "./mailserver.mjs";
 
 export const CONFIG_PATH = "/mail/config-v1.1.xml";
 export const AUTODISCOVER_PATH = "/autodiscover/autodiscover.xml";
@@ -22,9 +23,6 @@ export const AUTODISCOVER_HOST = `autodiscover.${MAIL_DOMAIN}`;
 
 // Outlook が送る本文は、数百バイトである。大きな本文は、読まずに断る。
 const MAX_BODY = 4096;
-
-// ホスト名として使える文字だけを通す。XML に、ほかの文字を入れないためである。
-const HOST_NAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 // IMAP は 993 番、SMTP は 465 番を、はじめから TLS でつなぐ（socketType は SSL）。
 // 認証は、TLS の中で、アドレスとパスワードを送る（password-cleartext）。docs/email.md の「セキュリティ」。
@@ -42,8 +40,8 @@ export function configXml(serverName) {
     <domain>${MAIL_DOMAIN}</domain>
     <displayName>${MAIL_DOMAIN}</displayName>
     <displayShortName>4rtofl</displayShortName>
-${server('incomingServer type="imap"', 993)}
-${server('outgoingServer type="smtp"', 465)}
+${server('incomingServer type="imap"', IMAP_PORT)}
+${server('outgoingServer type="smtp"', SMTP_PORT)}
   </emailProvider>
 </clientConfig>
 `;
@@ -70,10 +68,10 @@ export function autodiscoverXml(serverName, address) {
     `<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">` +
     `<Response xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a">` +
     `<Account><AccountType>email</AccountType><Action>settings</Action>` +
-    protocol("IMAP", 993, "<SSL>on</SSL><AuthRequired>on</AuthRequired>") +
+    protocol("IMAP", IMAP_PORT, "<SSL>on</SSL><AuthRequired>on</AuthRequired>") +
     protocol(
       "SMTP",
-      465,
+      SMTP_PORT,
       "<Encryption>SSL</Encryption><AuthRequired>on</AuthRequired><UsePOPAuth>off</UsePOPAuth><SMTPLast>off</SMTPLast>",
     ) +
     `</Account></Response></Autodiscover>\n`
@@ -124,12 +122,13 @@ export function createAutoconfig() {
           },
         });
       }
-      const serverName = String(env.MAIL_SERVER_NAME ?? "").trim().toLowerCase();
+      // ホスト名でない値が置かれていたら、設定を返さない。
+      const serverName = mailServerName(env);
 
       // Outlook は、パスの大文字と小文字を、決まった形では送らない。
       if (lower === AUTODISCOVER_PATH) {
         if (request.method !== "POST") return plain("method not allowed", 405, { Allow: "POST" });
-        if (!HOST_NAME.test(serverName)) return plain("not configured", 503);
+        if (serverName === null) return plain("not configured", 503);
         if (Number(request.headers.get("Content-Length") ?? 0) > MAX_BODY) return plain("too large", 413);
         const body = await request.text();
         if (body.length > MAX_BODY) return plain("too large", 413);
@@ -149,7 +148,7 @@ export function createAutoconfig() {
       if (request.method !== "GET" && request.method !== "HEAD") {
         return plain("method not allowed", 405, { Allow: "GET, HEAD" });
       }
-      if (!HOST_NAME.test(serverName)) return plain("not configured", 503);
+      if (serverName === null) return plain("not configured", 503);
       return new Response(request.method === "HEAD" ? null : configXml(serverName), {
         status: 200,
         headers: {

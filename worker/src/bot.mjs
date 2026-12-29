@@ -4,10 +4,13 @@
 // - 申請の知らせは、メールの登録用の Worker から、キューで届く。届いたら、申請者に DM を送る。
 // - 値を各サービスに登録するのは、登録用の Worker である。PamiBot は、各サービスを操作する鍵を持たない。
 // - 値は、渡し終えたら捨てる。ログにも、保存領域にも残さない。発行された値は、本人にだけ見える返事で見せる。
+// - メールアプリに設定する値（サーバーの名前とポート）も、本人にだけ見える返事で見せる。DM には書かない。
 //
 // 決まりは docs/credentials.md にある。
 
+import { MAIL_DOMAIN } from "../../tools/lib/config.mjs";
 import { Discord, verifyDiscordSignature } from "./discord.mjs";
+import { IMAP_PORT, SMTP_PORT, mailServerName } from "./mailserver.mjs";
 import { MAX_PASSWORD, MIN_PASSWORD } from "./register.mjs";
 
 export const COMMAND = "pami";
@@ -26,7 +29,7 @@ export const COMMANDS = [
   {
     name: COMMAND,
     type: 1,
-    description: "受け付けている申請を表示する。返事は本人にだけ見える",
+    description: "受け付けている申請と、メールアプリの設定を表示する。返事は本人にだけ見える",
     integration_types: [0],
     contexts: [0, 1],
   },
@@ -62,6 +65,20 @@ export function requestMessage(requests) {
   };
 }
 
+// メールアプリに設定する値の文面を作る。アドレスが分かっているときは、ユーザー名にそのアドレスを書く。
+// 値は、docs/email.md の「メールアプリの設定」と同じである。
+export function settingsLines(serverName, address = null) {
+  return [
+    "メールアプリに設定する値:",
+    `- 受信のサーバー（IMAP）: \`${serverName}\`、ポート ${IMAP_PORT}、SSL/TLS`,
+    `- 送信のサーバー（SMTP）: \`${serverName}\`、ポート ${SMTP_PORT}、SSL/TLS、認証あり`,
+    address === null
+      ? `- ユーザー名: 受信箱のアドレスの全体（\`@${MAIL_DOMAIN}\` まで）`
+      : `- ユーザー名: \`${address}\``,
+    "- パスワード: PamiBot で設定したもの",
+  ];
+}
+
 export function createBot(deps = {}) {
   const makeDiscord = (env) =>
     new Discord({ token: env.DISCORD_BOT_TOKEN, applicationId: env.DISCORD_APPLICATION_ID, fetchImpl: deps.fetch });
@@ -81,6 +98,16 @@ export function createBot(deps = {}) {
   }
   const discordIdOf = (env, githubId) => memberMap(env).find((member) => member.githubId === githubId)?.discordId ?? null;
   const githubIdOf = (env, discordId) => memberMap(env).find((member) => member.discordId === discordId)?.githubId ?? null;
+
+  // 文面のあとに、メールアプリに設定する値を足す。サーバーの名前が置かれていなければ、足さない。
+  function withSettings(env, content, address = null) {
+    const serverName = mailServerName(env);
+    if (serverName === null) {
+      console.error("settings: メールサーバーの名前が置かれていない");
+      return content;
+    }
+    return [content, "", ...settingsLines(serverName, address)].join("\n");
+  }
 
   // 3 秒以内に「処理中」と返し、結果はあとから書く。登録に時間がかかることがあるため。
   function later(env, ctx, interaction, work) {
@@ -113,8 +140,9 @@ export function createBot(deps = {}) {
 
     if (interaction.type === 2 && interaction.data?.name === COMMAND) {
       const requests = await env.REGISTER.pending(githubId);
-      if (requests.length === 0) return reply("受け付けている申請は、ありません。");
-      return reply(undefined, requestMessage(requests));
+      if (requests.length === 0) return reply(withSettings(env, "受け付けている申請は、ありません。"));
+      const message = requestMessage(requests);
+      return reply(withSettings(env, message.content), { components: message.components });
     }
 
     if (interaction.type === 3 && interaction.data?.custom_id === BUTTON_SET) {
@@ -165,7 +193,7 @@ export function createBot(deps = {}) {
       return later(env, ctx, interaction, async () => {
         const result = await env.REGISTER.submitPassword(githubId, password);
         if (!result.ok) return `設定できませんでした。${result.reason}`;
-        return `${result.inbox} の受信箱のパスワードを設定しました。`;
+        return withSettings(env, `${result.inbox} の受信箱のパスワードを設定しました。`, `${result.inbox}@${MAIL_DOMAIN}`);
       });
     }
 
