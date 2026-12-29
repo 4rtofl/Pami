@@ -19,8 +19,8 @@ export const RESERVED_NAMES = [
 ];
 
 // メールのサブドメインには使えない名前。メール以外の用途で、4rtofl.org の下に置いている。
-// autoconfig は、メールアプリの自動設定を返す Worker の名前。docs/email.md の「サブドメインのアドレス」。
-export const RESERVED_SUBDOMAINS = ["autoconfig"];
+// どちらも、メールアプリの自動設定を返す Worker の名前。docs/email.md の「サブドメインのアドレス」。
+export const RESERVED_SUBDOMAINS = ["autoconfig", "autodiscover"];
 
 export const ADMIN = "admin";
 

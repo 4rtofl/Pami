@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CONFIG_PATH, configXml, createAutoconfig } from "../src/autoconfig.mjs";
+import { AUTODISCOVER_PATH, CONFIG_PATH, addressOf, configXml, createAutoconfig } from "../src/autoconfig.mjs";
 
 const SERVER = "sv00000.mail.example";
 const ENV = { MAIL_SERVER_NAME: SERVER };
@@ -59,7 +59,7 @@ test("HEAD には、本文を付けない", async () => {
 });
 
 test("ほかのパスは 404、ほかのメソッドは 405", async () => {
-  for (const path of ["/", "/mail/config-v1.1.xml/", "/autodiscover/autodiscover.xml", "/.well-known/autoconfig/mail/config-v1.1.xml"]) {
+  for (const path of ["/", "/mail/config-v1.1.xml/", "/autodiscover/autodiscover.json", "/.well-known/autoconfig/mail/config-v1.1.xml"]) {
     assert.equal((await get(path)).status, 404, path);
   }
   const response = await get(CONFIG_PATH, { method: "POST" });
@@ -83,4 +83,92 @@ test("ホスト名でない値は、XML に入れない", async () => {
 test("サーバーの名前は、前後の空白を除き、小文字にそろえる", async () => {
   const xml = await (await get(CONFIG_PATH, { env: { MAIL_SERVER_NAME: " SV00000.Mail.Example\n" } })).text();
   assert.equal(field(inner(xml, "incomingServer"), "hostname"), SERVER);
+});
+
+// Outlook が送る本文を作る。
+const outlookBody = (address) => `<?xml version="1.0" encoding="utf-8"?>
+<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/requestschema/2006">
+  <Request>
+    <EMailAddress>${address}</EMailAddress>
+    <AcceptableResponseSchema>http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a</AcceptableResponseSchema>
+  </Request>
+</Autodiscover>`;
+const post = (body, { path = AUTODISCOVER_PATH, env = ENV, headers = {} } = {}) =>
+  autoconfig.fetch(new Request(`https://autodiscover.example${path}`, { method: "POST", body, headers }), env);
+const protocols = (xml) => [...xml.matchAll(/<Protocol>([\s\S]*?)<\/Protocol>/g)].map((match) => match[1]);
+
+test("Outlook には、IMAP と SMTP の設定を返す", async () => {
+  const response = await post(outlookBody("alice@4rtofl.org"));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Content-Type"), "text/xml; charset=utf-8");
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  const xml = await response.text();
+  assert.match(xml, /<Autodiscover xmlns="http:\/\/schemas\.microsoft\.com\/exchange\/autodiscover\/responseschema\/2006">/);
+  assert.match(xml, /<Response xmlns="http:\/\/schemas\.microsoft\.com\/exchange\/autodiscover\/outlook\/responseschema\/2006a">/);
+  assert.equal(field(xml, "AccountType"), "email");
+  assert.equal(field(xml, "Action"), "settings");
+
+  const [imap, smtp, ...rest] = protocols(xml);
+  assert.deepEqual(rest, []);
+  assert.equal(field(imap, "Type"), "IMAP");
+  assert.equal(field(imap, "Server"), SERVER);
+  assert.equal(field(imap, "Port"), "993");
+  assert.equal(field(imap, "LoginName"), "alice@4rtofl.org");
+  assert.equal(field(imap, "SSL"), "on");
+  assert.equal(field(imap, "SPA"), "off");
+  assert.equal(field(imap, "AuthRequired"), "on");
+
+  assert.equal(field(smtp, "Type"), "SMTP");
+  assert.equal(field(smtp, "Server"), SERVER);
+  assert.equal(field(smtp, "Port"), "465");
+  assert.equal(field(smtp, "LoginName"), "alice@4rtofl.org");
+  assert.equal(field(smtp, "Encryption"), "SSL");
+  assert.equal(field(smtp, "AuthRequired"), "on");
+  assert.equal(field(smtp, "UsePOPAuth"), "off");
+});
+
+test("Outlook 向けのパスは、大文字と小文字を区別しない", async () => {
+  const response = await post(outlookBody("alice@4rtofl.org"), { path: "/Autodiscover/Autodiscover.xml" });
+  assert.equal(response.status, 200);
+});
+
+test("アドレスは、小文字にそろえて返す", async () => {
+  const xml = await (await post(outlookBody(" Alice@4RTOFL.org "))).text();
+  assert.equal(field(xml, "LoginName"), "alice@4rtofl.org");
+});
+
+test("4rtofl.org のアドレスでなければ、答えない", async () => {
+  for (const address of [
+    "alice@example.com",
+    "alice@pami.4rtofl.org",
+    "alice@4rtofl.org.example.com",
+    "alice@4rtoflxorg",
+    "@4rtofl.org",
+    ".alice@4rtofl.org",
+    "al ice@4rtofl.org",
+    "a&amp;b@4rtofl.org",
+    'a"b@4rtofl.org',
+    "a<b>@4rtofl.org",
+  ]) {
+    assert.equal(addressOf(outlookBody(address)), null, address);
+    assert.equal((await post(outlookBody(address))).status, 400, address);
+  }
+  assert.equal((await post("")).status, 400);
+  assert.equal((await post("<Autodiscover/>")).status, 400);
+});
+
+test("大きな本文は、断る", async () => {
+  const large = outlookBody("alice@4rtofl.org") + " ".repeat(5000);
+  assert.equal((await post(large)).status, 413);
+  assert.equal((await post("x", { headers: { "Content-Length": "100000" } })).status, 413);
+});
+
+test("Outlook 向けのパスは、POST だけを受ける", async () => {
+  const response = await get(AUTODISCOVER_PATH);
+  assert.equal(response.status, 405);
+  assert.equal(response.headers.get("Allow"), "POST");
+});
+
+test("サーバーの名前がなければ、Outlook にも設定を返さない", async () => {
+  assert.equal((await post(outlookBody("alice@4rtofl.org"), { env: {} })).status, 503);
 });

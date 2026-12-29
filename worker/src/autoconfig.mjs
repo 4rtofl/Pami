@@ -1,13 +1,21 @@
 // メールアプリの自動設定を返す Worker（pami-autoconfig）の中身。
-// Thunderbird は、アドレスのドメインから https://autoconfig.<ドメイン>/mail/config-v1.1.xml を読む。
 // 返すのは、エックスサーバーのメールサーバーの名前とポートだけである。鍵は持たない。
 //
-// - 誰に対しても、同じ内容を返す。Thunderbird が URL に付けるアドレスは、読まない。ログにも書かない。
+// - Thunderbird は、https://autoconfig.<ドメイン>/mail/config-v1.1.xml を GET で読む。
+//   誰に対しても、同じ内容を返す。Thunderbird が URL に付けるアドレスは、読まない。
+// - Outlook は、https://autodiscover.<ドメイン>/autodiscover/autodiscover.xml に、アドレスを POST で送る。
+//   ログインの名前として、送られたアドレスをそのまま返す。4rtofl.org のアドレスにだけ答える。
+//   Microsoft の資料には、IMAP と SMTP の書き方が載っていない。形式は、ほかのメールサービスが実際に返しているものに合わせた。
+// - アドレスは、覚えない。ログにも書かない。
 // - メールサーバーの名前は、リポジトリに書かない。シークレット MAIL_SERVER_NAME から読む。
 
 import { MAIL_DOMAIN } from "../../tools/lib/config.mjs";
 
 export const CONFIG_PATH = "/mail/config-v1.1.xml";
+export const AUTODISCOVER_PATH = "/autodiscover/autodiscover.xml";
+
+// Outlook が送る本文は、数百バイトである。大きな本文は、読まずに断る。
+const MAX_BODY = 4096;
 
 // ホスト名として使える文字だけを通す。XML に、ほかの文字を入れないためである。
 const HOST_NAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -35,18 +43,70 @@ ${server('outgoingServer type="smtp"', 465)}
 `;
 }
 
+// Outlook が送る本文から、アドレスを取り出す。4rtofl.org のアドレスでなければ、null を返す。
+// 通す文字を決めてあるので、取り出した値は、そのまま XML に入れられる。
+const ADDRESS = new RegExp(
+  `<EMailAddress>\\s*([a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?@${MAIL_DOMAIN.replaceAll(".", "\\.")})\\s*</EMailAddress>`,
+  "i",
+);
+
+export function addressOf(body) {
+  return body.match(ADDRESS)?.[1].toLowerCase() ?? null;
+}
+
+// IMAP は <SSL>on</SSL>、SMTP の 465 番は <Encryption>SSL</Encryption> と書く。
+export function autodiscoverXml(serverName, address) {
+  const protocol = (type, port, rest) =>
+    `<Protocol><Type>${type}</Type><Server>${serverName}</Server><Port>${port}</Port>` +
+    `<DomainRequired>off</DomainRequired><LoginName>${address}</LoginName><SPA>off</SPA>${rest}</Protocol>`;
+  return (
+    `<?xml version="1.0" encoding="utf-8"?>` +
+    `<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">` +
+    `<Response xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a">` +
+    `<Account><AccountType>email</AccountType><Action>settings</Action>` +
+    protocol("IMAP", 993, "<SSL>on</SSL><AuthRequired>on</AuthRequired>") +
+    protocol(
+      "SMTP",
+      465,
+      "<Encryption>SSL</Encryption><AuthRequired>on</AuthRequired><UsePOPAuth>off</UsePOPAuth><SMTPLast>off</SMTPLast>",
+    ) +
+    `</Account></Response></Autodiscover>\n`
+  );
+}
+
 function plain(body, status, headers = {}) {
   return new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8", ...headers } });
 }
 
 export function createAutoconfig() {
   return {
-    fetch(request, env) {
-      if (new URL(request.url).pathname !== CONFIG_PATH) return plain("not found", 404);
+    async fetch(request, env) {
+      const path = new URL(request.url).pathname;
+      const serverName = String(env.MAIL_SERVER_NAME ?? "").trim().toLowerCase();
+
+      // Outlook は、パスの大文字と小文字を、決まった形では送らない。
+      if (path.toLowerCase() === AUTODISCOVER_PATH) {
+        if (request.method !== "POST") return plain("method not allowed", 405, { Allow: "POST" });
+        if (!HOST_NAME.test(serverName)) return plain("not configured", 503);
+        if (Number(request.headers.get("Content-Length") ?? 0) > MAX_BODY) return plain("too large", 413);
+        const body = await request.text();
+        if (body.length > MAX_BODY) return plain("too large", 413);
+        const address = addressOf(body);
+        if (!address) return plain("bad request", 400);
+        return new Response(autodiscoverXml(serverName, address), {
+          status: 200,
+          headers: {
+            "Content-Type": "text/xml; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+
+      if (path !== CONFIG_PATH) return plain("not found", 404);
       if (request.method !== "GET" && request.method !== "HEAD") {
         return plain("method not allowed", 405, { Allow: "GET, HEAD" });
       }
-      const serverName = String(env.MAIL_SERVER_NAME ?? "").trim().toLowerCase();
       if (!HOST_NAME.test(serverName)) return plain("not configured", 503);
       return new Response(request.method === "HEAD" ? null : configXml(serverName), {
         status: 200,

@@ -24,8 +24,10 @@ test("整形が違うファイルは誤り", () => {
 });
 
 test("メール以外の用途で使っている名前は、サブドメインにできない", () => {
-  const errors = errorsOf({ "mail/subdomains.json": { subdomains: ["autoconfig"] } });
-  assert.ok(has(errors, "サブドメイン「autoconfig」は、メール以外の用途で使っている"));
+  for (const name of ["autoconfig", "autodiscover"]) {
+    const errors = errorsOf({ "mail/subdomains.json": { subdomains: [name] } });
+    assert.ok(has(errors, `サブドメイン「${name}」は、メール以外の用途で使っている`));
+  }
 });
 
 test("決まっていない項目は誤り", () => {
