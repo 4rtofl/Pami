@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COMMANDS, createBot, requestMessage, settingsLines, setupMessage } from "../src/bot.mjs";
+import { COMMANDS, SETUP_PROMPT, createBot, requestMessage, settingsLines, setupMessage } from "../src/bot.mjs";
 import { verifyDiscordSignature } from "../src/discord.mjs";
 import { APPLICATION_ID, BOT_TOKEN, FakeDiscord } from "./fake-discord.mjs";
 
@@ -272,8 +272,12 @@ test("手順: /emailsetup で、パスワードを設定する手順と、メー
   assert.deepEqual(context.calls, []);
 
   const content = context.discord.dms[0].message.content;
-  for (const part of ["mail/members/", "password_generation", "16 文字以上 45 文字以内", "24 時間", "`/pami`"]) {
-    assert.ok(content.includes(part), part);
+  for (const part of ["16 文字以上 45 文字以内", "24 時間", "`/pami`"]) assert.ok(content.includes(part), part);
+  // Agent に貼り付ける文は、コードブロックに入れて、そのまま写せるようにする。
+  assert.ok(content.includes(`\n\`\`\`\n${SETUP_PROMPT}\n\`\`\`\n`));
+  assert.ok(!SETUP_PROMPT.includes("`"), "コードブロックの中に、バッククォートを書かない");
+  for (const part of ["4rtofl/Pami", "gh api user --jq .login", "mail/members/<ユーザー名>.json", "password_generation", "Pami の検査", "noreply"]) {
+    assert.ok(SETUP_PROMPT.includes(part), part);
   }
   for (const line of settingsLines(SERVER)) assert.ok(content.includes(line), line);
   assert.ok(content.includes(`\`${SERVER}\`、ポート 993、SSL/TLS`));

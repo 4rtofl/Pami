@@ -87,17 +87,32 @@ export function settingsLines(serverName, address = null) {
   ];
 }
 
+// Agent（Claude Code など）に、そのまま貼り付けて使う依頼の文。リポジトリでの操作は、Agent が行う想定である。
+// メンバーごとに書き換えるところを作らない。ユーザー名は、Agent が自分で調べる。
+// Discord のコードブロックに入れるので、中にバッククォートを書かない。
+export const SETUP_PROMPT = [
+  "リポジトリ 4rtofl/Pami で、私の受信箱のパスワードの変更を申請してください。",
+  "",
+  "1. 私の GitHub のユーザー名を、gh api user --jq .login で調べる。",
+  "2. main の最新から、新しいブランチを作る。",
+  "3. mail/members/<ユーザー名>.json の password_generation を 1 増やす。ほかの行と、ほかのファイルは変えない。",
+  "4. コミットして、Pull Request を出す。題は「<ユーザー名> の受信箱のパスワードの変更を申請」にする。コミットのメールアドレスは、GitHub の noreply のものを使う。",
+  "5. チェック「Pami の検査」が成功したら、承認を待たずに、squash でマージする。失敗したら、マージせずに、内容を知らせる。",
+].join("\n");
+
 // 受信箱のパスワードを設定する手順の文面を作る。手順は、docs/email.md の「メンバーの受信箱のパスワード」と同じである。
 // サーバーの名前が置かれていれば、メールアプリに設定する値を続ける。
 export function setupMessage(serverName = null) {
   const lines = [
     "受信箱のパスワードを設定する手順:",
-    "1. リポジトリ 4rtofl/Pami で、自分のファイル `mail/members/<GitHub のユーザー名>.json` の `password_generation` を 1 増やして、Pull Request を出します。",
-    "2. 検査が通ったら、承認を待たずに `main` に入れます。",
-    "3. PamiBot から DM が届きます。「パスワードを入力する」を押して、新しいパスワードを入れます。",
-    `4. パスワードは、${MIN_PASSWORD} 文字以上 ${MAX_PASSWORD} 文字以内の、半角の英数字と記号にします。パスワードマネージャーに保存します。`,
+    "1. 次の文を、Agent（Claude Code など）に、そのまま貼り付けます。リポジトリでの操作は、Agent が行います。",
+    "```",
+    SETUP_PROMPT,
+    "```",
+    "2. マージされると、PamiBot から DM が届きます。「パスワードを入力する」を押して、新しいパスワードを入れます。",
+    `3. パスワードは、${MIN_PASSWORD} 文字以上 ${MAX_PASSWORD} 文字以内の、半角の英数字と記号にします。パスワードマネージャーに保存します。`,
     "",
-    `申請は、\`main\` に入れてから ${REQUEST_MS / 3_600_000} 時間で無効になります。DM が届かないときは、\`/${COMMAND}\` を実行します。`,
+    `申請は、マージから ${REQUEST_MS / 3_600_000} 時間で無効になります。DM が届かないときは、\`/${COMMAND}\` を実行します。`,
     "最初の設定も、忘れたときの再設定も、同じ手順です。",
   ];
   if (serverName !== null) lines.push("", ...settingsLines(serverName));
