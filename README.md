@@ -41,7 +41,7 @@
 - 1つの Pull Request に複数の操作を入れると、いちばん高いレベルとして扱います。レベル1の操作が入っていれば、そのメンバー本人の承認も要ります。
 - 承認のあとに新しい変更を push すると、承認はやり直しになります。
 
-> 承認は必須です。チェックの結果「Pami の検査」と「Pami の承認」が成功していない Pull Request は、マージできません。足りない承認は、「Pami の承認」に表示されます。
+> 現在は構築中なので、承認を必須にしていません。チェックの結果「Pami の検査」が成功していれば、申請者がそのままマージできます。承認がそろっているかどうかは、チェックの結果「Pami の承認」に表示されます。
 
 ## 仕組み
 
@@ -120,7 +120,7 @@ Pull Request の説明、Issue、チェックの結果も公開されます。�
 
 `main` の保護ルールは、2つ置いています。GitHub に読み込んであるのは、1つ目です。
 
-- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。条件にするチェックは、PamiApp が付けたものに限ります。受付の Worker の設定（`APPROVAL_MODE`）は、`enforce` にしています。
+- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。条件にするチェックは、PamiApp が付けたものに限ります。構築中の今は、受付の Worker の設定（`APPROVAL_MODE`）を `report` にしています。承認が足りないとき、「Pami の承認」は失敗にならないので、マージは止まりません。承認を必須にするときは、設定を `enforce` に変えます。
 - [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json): すべての Pull Request に1人の承認を求めます。受付の Worker が止まったときに、1つ目の代わりに使います。
 
 Settings → Rules → Rulesets → New ruleset → Import a ruleset で読み込めます。
