@@ -4,16 +4,17 @@
 // - 申請の知らせは、メールの登録用の Worker から、キューで届く。届いたら、申請者に DM を送る。
 // - 値を各サービスに登録するのは、登録用の Worker である。PamiBot は、各サービスを操作する鍵を持たない。
 // - 値は、渡し終えたら捨てる。ログにも、保存領域にも残さない。発行された値は、本人にだけ見える返事で見せる。
-// - メールアプリに設定する値（サーバーの名前とポート）も、本人にだけ見える返事で見せる。DM には書かない。
+// - コマンド /emailsetup で、受信箱のパスワードを設定する手順と、メールアプリに設定する値を、本人に DM で送る。
 //
 // 決まりは docs/credentials.md にある。
 
 import { MAIL_DOMAIN } from "../../tools/lib/config.mjs";
 import { Discord, verifyDiscordSignature } from "./discord.mjs";
 import { IMAP_PORT, SMTP_PORT, mailServerName } from "./mailserver.mjs";
-import { MAX_PASSWORD, MIN_PASSWORD } from "./register.mjs";
+import { MAX_PASSWORD, MIN_PASSWORD, REQUEST_MS } from "./register.mjs";
 
 export const COMMAND = "pami";
+export const COMMAND_SETUP = "emailsetup";
 // 本人にだけ見える返事にする目印。
 const EPHEMERAL = 64;
 const PONG = 1;
@@ -29,7 +30,14 @@ export const COMMANDS = [
   {
     name: COMMAND,
     type: 1,
-    description: "受け付けている申請と、メールアプリの設定を表示する。返事は本人にだけ見える",
+    description: "受け付けている申請を表示する。返事は本人にだけ見える",
+    integration_types: [0],
+    contexts: [0, 1],
+  },
+  {
+    name: COMMAND_SETUP,
+    type: 1,
+    description: "受信箱のパスワードを設定する手順を、DM で送る",
     integration_types: [0],
     contexts: [0, 1],
   },
@@ -77,6 +85,38 @@ export function settingsLines(serverName, address = null) {
       : `- ユーザー名: \`${address}\``,
     "- パスワード: PamiBot で設定したもの",
   ];
+}
+
+// Agent（Claude Code など）に、そのまま貼り付けて使う依頼の文。リポジトリでの操作は、Agent が行う想定である。
+// メンバーごとに書き換えるところを作らない。ユーザー名は、Agent が自分で調べる。
+// Discord のコードブロックに入れるので、中にバッククォートを書かない。
+export const SETUP_PROMPT = [
+  "リポジトリ 4rtofl/Pami で、私の受信箱のパスワードの変更を申請してください。",
+  "",
+  "1. 私の GitHub のユーザー名を、gh api user --jq .login で調べる。",
+  "2. main の最新から、新しいブランチを作る。",
+  "3. mail/members/<ユーザー名>.json の password_generation を 1 増やす。ほかの行と、ほかのファイルは変えない。",
+  "4. コミットして、Pull Request を出す。題は「<ユーザー名> の受信箱のパスワードの変更を申請」にする。コミットのメールアドレスは、GitHub の noreply のものを使う。",
+  "5. チェック「Pami の検査」が成功したら、承認を待たずに、squash でマージする。失敗したら、マージせずに、内容を知らせる。",
+].join("\n");
+
+// 受信箱のパスワードを設定する手順の文面を作る。手順は、docs/email.md の「メンバーの受信箱のパスワード」と同じである。
+// サーバーの名前が置かれていれば、メールアプリに設定する値を続ける。
+export function setupMessage(serverName = null) {
+  const lines = [
+    "受信箱のパスワードを設定する手順:",
+    "1. 次の文を、Agent（Claude Code など）に、そのまま貼り付けます。リポジトリでの操作は、Agent が行います。",
+    "```",
+    SETUP_PROMPT,
+    "```",
+    "2. マージされると、PamiBot から DM が届きます。「パスワードを入力する」を押して、新しいパスワードを入れます。",
+    `3. パスワードは、${MIN_PASSWORD} 文字以上 ${MAX_PASSWORD} 文字以内の、半角の英数字と記号にします。パスワードマネージャーに保存します。`,
+    "",
+    `申請は、マージから ${REQUEST_MS / 3_600_000} 時間で無効になります。DM が届かないときは、\`/${COMMAND}\` を実行します。`,
+    "最初の設定も、忘れたときの再設定も、同じ手順です。",
+  ];
+  if (serverName !== null) lines.push("", ...settingsLines(serverName));
+  return { content: lines.join("\n") };
 }
 
 export function createBot(deps = {}) {
@@ -140,9 +180,24 @@ export function createBot(deps = {}) {
 
     if (interaction.type === 2 && interaction.data?.name === COMMAND) {
       const requests = await env.REGISTER.pending(githubId);
-      if (requests.length === 0) return reply(withSettings(env, "受け付けている申請は、ありません。"));
-      const message = requestMessage(requests);
-      return reply(withSettings(env, message.content), { components: message.components });
+      if (requests.length === 0) return reply("受け付けている申請は、ありません。");
+      return reply(undefined, requestMessage(requests));
+    }
+
+    if (interaction.type === 2 && interaction.data?.name === COMMAND_SETUP) {
+      return later(env, ctx, interaction, async () => {
+        const serverName = mailServerName(env);
+        if (serverName === null) console.error("settings: メールサーバーの名前が置かれていない");
+        const message = setupMessage(serverName);
+        try {
+          await makeDiscord(env).sendDm(discordId, message);
+        } catch (error) {
+          // DM を受け取らない設定のメンバーには、送れない。本人にだけ見える返事で、同じ内容を見せる。
+          if (!error.cannotDm) throw error;
+          return ["DM を送れなかったので、ここに表示します。", "", message.content].join("\n");
+        }
+        return "手順を、DM で送りました。";
+      });
     }
 
     if (interaction.type === 3 && interaction.data?.custom_id === BUTTON_SET) {
