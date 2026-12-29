@@ -23,6 +23,11 @@ test("整形が違うファイルは誤り", () => {
   assert.ok(has(errors, "整形が決まりと違う"));
 });
 
+test("メール以外の用途で使っている名前は、サブドメインにできない", () => {
+  const errors = errorsOf({ "mail/subdomains.json": { subdomains: ["autoconfig"] } });
+  assert.ok(has(errors, "サブドメイン「autoconfig」は、メール以外の用途で使っている"));
+});
+
 test("決まっていない項目は誤り", () => {
   const errors = errorsOf({ "mail/members/alice.json": { ...box(), to: "admin" } });
   assert.ok(has(errors, "項目は"));

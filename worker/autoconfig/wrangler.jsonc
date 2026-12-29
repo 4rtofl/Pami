@@ -1,0 +1,14 @@
+// メールアプリの自動設定を返す Worker（pami-autoconfig）の設定。
+// メールサーバーの名前とポートを、誰にでも同じ内容で返す。鍵は持たない。ほかの Worker も呼ばない。
+// アカウントの ID と、シークレットの値は、ここに書かない。
+{
+  "name": "pami-autoconfig",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Thunderbird が読みに来る名前。デプロイすると、Cloudflare が、この名前の DNS のレコードと証明書を作る。
+  "routes": [{ "pattern": "autoconfig.4rtofl.org", "custom_domain": true }],
+  // Thunderbird は、URL にメールアドレスを付けて読みに来る。ログに残さないように、記録を切る。
+  "observability": { "enabled": false }
+}
