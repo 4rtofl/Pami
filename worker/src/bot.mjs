@@ -1,0 +1,246 @@
+// PamiBot。メンバーと、Discord で認証情報をやり取りする。
+//
+// - 外から届くのは、Discord の通知だけ。署名を確かめる。Discord には常時つながず、届いた通知に返事をする。
+// - 申請の知らせは、メールの登録用の Worker から、キューで届く。届いたら、申請者に DM を送る。
+// - 値を各サービスに登録するのは、登録用の Worker である。PamiBot は、各サービスを操作する鍵を持たない。
+// - 値は、渡し終えたら捨てる。ログにも、保存領域にも残さない。発行された値は、本人にだけ見える返事で見せる。
+//
+// 決まりは docs/credentials.md にある。
+
+import { Discord, verifyDiscordSignature } from "./discord.mjs";
+import { MAX_PASSWORD, MIN_PASSWORD } from "./register.mjs";
+
+export const COMMAND = "pami";
+// 本人にだけ見える返事にする目印。
+const EPHEMERAL = 64;
+const PONG = 1;
+const MESSAGE = 4;
+const DEFERRED = 5;
+const MODAL = 9;
+const BUTTON_SET = "pami:set";
+const BUTTON_ISSUE = "pami:issue";
+const MODAL_PASSWORD = "pami:password";
+const INPUT_PASSWORD = "password";
+// 登録するコマンド。サーバーの中と、PamiBot との DM で使える。
+export const COMMANDS = [
+  {
+    name: COMMAND,
+    type: 1,
+    description: "受け付けている申請を表示する。返事は本人にだけ見える",
+    integration_types: [0],
+    contexts: [0, 1],
+  },
+];
+// 全員に知らせる文面。キューからは、種類だけを選べる。
+const ALERTS = {
+  "admin-expire":
+    "admin の受信箱のパスワードを、発行から 20 分たっても失効できていません。管理者が、エックスサーバーの管理画面でパスワードを変えてください。",
+};
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const reply = (content, extra = {}) => json({ type: MESSAGE, data: { content, flags: EPHEMERAL, ...extra } });
+const unixTime = (ms) => Math.floor(ms / 1000);
+
+// 申請の一覧から、メッセージの文面とボタンを作る。
+export function requestMessage(requests) {
+  const lines = requests.map((request) =>
+    request.kind === "issue"
+      ? `- admin の受信箱のパスワードの発行（<t:${unixTime(request.expiresAt)}:R> まで）`
+      : `- ${request.inbox} の受信箱のパスワードの変更（<t:${unixTime(request.expiresAt)}:R> まで）`,
+  );
+  const buttons = [];
+  if (requests.some((request) => request.kind === "set")) {
+    buttons.push({ type: 2, style: 1, label: "パスワードを入力する", custom_id: BUTTON_SET });
+  }
+  if (requests.some((request) => request.kind === "issue")) {
+    buttons.push({ type: 2, style: 4, label: "admin のパスワードを発行する（15 分で失効）", custom_id: BUTTON_ISSUE });
+  }
+  return {
+    content: ["受け付けている申請:", ...lines].join("\n"),
+    components: [{ type: 1, components: buttons }],
+  };
+}
+
+export function createBot(deps = {}) {
+  const makeDiscord = (env) =>
+    new Discord({ token: env.DISCORD_BOT_TOKEN, applicationId: env.DISCORD_APPLICATION_ID, fetchImpl: deps.fetch });
+
+  // GitHub のアカウントの ID と、Discord のユーザー ID の対応表。シークレットに、JSON で置く。
+  function memberMap(env) {
+    try {
+      const parsed = JSON.parse(env.MEMBER_DISCORD_IDS ?? "{}");
+      const pairs = Object.entries(parsed).filter(
+        ([githubId, discordId]) => /^\d+$/.test(githubId) && typeof discordId === "string" && /^\d+$/.test(discordId),
+      );
+      return pairs.map(([githubId, discordId]) => ({ githubId: Number(githubId), discordId }));
+    } catch {
+      console.error("members: 対応表を読めない");
+      return [];
+    }
+  }
+  const discordIdOf = (env, githubId) => memberMap(env).find((member) => member.githubId === githubId)?.discordId ?? null;
+  const githubIdOf = (env, discordId) => memberMap(env).find((member) => member.discordId === discordId)?.githubId ?? null;
+
+  // 3 秒以内に「処理中」と返し、結果はあとから書く。登録に時間がかかることがあるため。
+  function later(env, ctx, interaction, work) {
+    const finish = async () => {
+      let content;
+      try {
+        content = await work();
+      } catch (error) {
+        // ログには、誤りの文面だけを書く。文面には、値も ID も入れていない。
+        console.error(`interaction: ${error.message}`);
+        content = "処理に失敗しました。時間を置いて、もう一度試してください。";
+      }
+      try {
+        await makeDiscord(env).editOriginal(interaction.token, { content });
+      } catch (error) {
+        console.error(`interaction: ${error.message}`);
+      }
+    };
+    ctx.waitUntil(finish());
+    return json({ type: DEFERRED, data: { flags: EPHEMERAL } });
+  }
+
+  async function interact(interaction, env, ctx) {
+    if (interaction.type === 1) return json({ type: PONG });
+
+    // サーバーの中では member.user、DM では user に、操作した人が入る。
+    const discordId = interaction.member?.user?.id ?? interaction.user?.id;
+    const githubId = typeof discordId === "string" ? githubIdOf(env, discordId) : null;
+    if (githubId === null) return reply("メンバーとして登録されていないので、使えません。");
+
+    if (interaction.type === 2 && interaction.data?.name === COMMAND) {
+      const requests = await env.REGISTER.pending(githubId);
+      if (requests.length === 0) return reply("受け付けている申請は、ありません。");
+      return reply(undefined, requestMessage(requests));
+    }
+
+    if (interaction.type === 3 && interaction.data?.custom_id === BUTTON_SET) {
+      const requests = await env.REGISTER.pending(githubId);
+      if (!requests.some((request) => request.kind === "set")) {
+        return reply("受け付けている申請が、ありません。使ったあとか、期限が切れています。");
+      }
+      return json({
+        type: MODAL,
+        data: {
+          custom_id: MODAL_PASSWORD,
+          title: "受信箱のパスワード",
+          components: [
+            {
+              type: 18,
+              label: "新しいパスワード",
+              description: `${MIN_PASSWORD} 文字以上 ${MAX_PASSWORD} 文字以内の、半角の英数字と記号。入力した文字は伏せられない`,
+              component: {
+                type: 4,
+                custom_id: INPUT_PASSWORD,
+                style: 1,
+                min_length: MIN_PASSWORD,
+                max_length: MAX_PASSWORD,
+                required: true,
+              },
+            },
+          ],
+        },
+      });
+    }
+
+    if (interaction.type === 3 && interaction.data?.custom_id === BUTTON_ISSUE) {
+      return later(env, ctx, interaction, async () => {
+        const result = await env.REGISTER.issueAdmin(githubId);
+        if (!result.ok) return `発行できませんでした。${result.reason}`;
+        return [
+          `admin の受信箱のパスワード: \`${result.password}\``,
+          `<t:${unixTime(result.expiresAt)}:t> に失効します。この表示は、本人にだけ見えます。`,
+        ].join("\n");
+      });
+    }
+
+    if (interaction.type === 5 && interaction.data?.custom_id === MODAL_PASSWORD) {
+      const input = (interaction.data.components ?? [])
+        .map((item) => item?.component)
+        .find((component) => component?.custom_id === INPUT_PASSWORD);
+      const password = input?.value;
+      return later(env, ctx, interaction, async () => {
+        const result = await env.REGISTER.submitPassword(githubId, password);
+        if (!result.ok) return `設定できませんでした。${result.reason}`;
+        return `${result.inbox} の受信箱のパスワードを設定しました。`;
+      });
+    }
+
+    return reply("この操作は、使えません。");
+  }
+
+  return {
+    // Discord からの通知を受ける。
+    async fetch(request, env, ctx) {
+      if (request.method !== "POST" || new URL(request.url).pathname !== "/interactions") {
+        return new Response("not found", { status: 404 });
+      }
+      const body = await request.text();
+      const valid = await verifyDiscordSignature(
+        env.DISCORD_PUBLIC_KEY,
+        request.headers.get("X-Signature-Ed25519"),
+        request.headers.get("X-Signature-Timestamp"),
+        body,
+      );
+      if (!valid) return new Response("bad signature", { status: 401 });
+      let interaction;
+      try {
+        interaction = JSON.parse(body);
+      } catch {
+        return new Response("bad request", { status: 400 });
+      }
+      return interact(interaction, env, ctx);
+    },
+
+    // キューの合図を処理する。もう一度試すときは true を返す。
+    async handle(job, env) {
+      if (!env.DISCORD_BOT_TOKEN || !env.DISCORD_APPLICATION_ID) {
+        console.error("queue: Discord の鍵がまだ置かれていない");
+        return false;
+      }
+      const discord = makeDiscord(env);
+
+      if (job?.type === "setup") {
+        await discord.putCommands(COMMANDS);
+        return false;
+      }
+
+      if (job?.type === "request" && Number.isInteger(job.githubId)) {
+        const discordId = discordIdOf(env, job.githubId);
+        if (discordId === null) {
+          console.error("queue: 対応表にないメンバーの申請");
+          return false;
+        }
+        // 合図の中身は信じない。申請が本当にあるかを、登録用の Worker に確かめる。
+        const requests = await env.REGISTER.pending(job.githubId);
+        if (requests.length === 0) return false;
+        try {
+          await discord.sendDm(discordId, requestMessage(requests));
+        } catch (error) {
+          // DM を受け取らない設定のメンバーには、送れない。本人が、サーバーでコマンドを使う。
+          if (error.cannotDm) return false;
+          throw error;
+        }
+        return false;
+      }
+
+      if (job?.type === "alert" && Object.hasOwn(ALERTS, job.kind)) {
+        let failed = false;
+        for (const member of memberMap(env)) {
+          try {
+            await discord.sendDm(member.discordId, { content: ALERTS[job.kind] });
+          } catch (error) {
+            if (!error.cannotDm) failed = true;
+          }
+        }
+        if (failed) console.error("queue: 知らせを送れなかったメンバーがいる");
+        return false;
+      }
+
+      return false;
+    },
+  };
+}

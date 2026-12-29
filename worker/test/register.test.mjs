@@ -38,7 +38,9 @@ function setup({ files = {}, keys = true } = {}) {
   const xserver = new FakeClient({ [ADMIN]: inbox(), [`alice@${DOMAIN}`]: inbox(), [`bob@${DOMAIN}`]: inbox(), [`carol@${DOMAIN}`]: inbox() });
   const gatewayEnv = { GITHUB_REPOSITORY: REPO, GITHUB_APP_ID: "123", GITHUB_APP_PRIVATE_KEY: KEYS.privateKey };
   const gateway = createGateway({ fetch: github.fetch });
+  const notices = [];
   const env = {
+    NOTICES: { send: async (body) => notices.push(structuredClone(body)) },
     PAMI: {
       definitions: () => gateway.definitions(gatewayEnv),
       applicant: (request) => gateway.applicant(gatewayEnv, structuredClone(request)),
@@ -64,7 +66,7 @@ function setup({ files = {}, keys = true } = {}) {
   };
   const passwordOf = (address) => xserver.accounts.get(address).password;
   const state = () => storage.values.get("state");
-  return { github, xserver, env, clock, registrar, storage, merge, passwordOf, state };
+  return { github, xserver, env, clock, registrar, storage, merge, passwordOf, state, notices };
 }
 const everything = (context) => JSON.stringify([context.github.checkRuns, context.github.issues, [...context.github.comments], [...context.storage.values]]);
 
@@ -148,6 +150,40 @@ test("メンバーのパスワード: 使えない値は断る。申請は残る
   context.xserver.broken.clear();
   assert.equal((await context.registrar.submitPassword(context.storage, context.env, 2, GOOD)).ok, true);
   assert.equal(passwordProblem(GOOD), null);
+});
+
+test("受け付けた申請を、PamiBot に知らせる。知らせるのは、申請者の ID だけ", async () => {
+  const context = setup();
+  context.merge({ "mail/members/bob.json": box({ password_generation: 1 }), "mail/admin.json": box({ password_generation: 1 }) }, { path: "mail/admin.json", pull: 3 });
+  await context.registrar.sync(context.storage, context.env);
+  assert.deepEqual(context.notices, [{ type: "request", githubId: 3 }, { type: "request", githubId: 2 }]);
+  assert.ok(context.github.checkRuns[0].output.summary.includes("/pami"));
+  // 同じ合図がもう一度届いても、もう一度は知らせない。
+  await context.registrar.sync(context.storage, context.env);
+  assert.equal(context.notices.length, 2);
+
+  // 失効だけのときと、受け付けなかったときは、知らせない。
+  const revoke = setup();
+  revoke.merge({ "mail/revocations.json": { admin: 0, alice: 0, bob: 1, carol: 0 } });
+  await revoke.registrar.sync(revoke.storage, revoke.env);
+  assert.deepEqual(revoke.notices, []);
+  assert.ok(!revoke.github.checkRuns[0].output.summary.includes("/pami"));
+});
+
+test("PamiBot に知らせられなくても、申請は受け付ける", async () => {
+  const context = setup();
+  context.env.NOTICES.send = async () => {
+    throw new Error("queue down");
+  };
+  context.merge({ "mail/members/bob.json": box({ password_generation: 1 }) });
+  assert.equal(await context.registrar.sync(context.storage, context.env), false);
+  assert.equal((await context.registrar.pending(context.storage, context.env, 2)).length, 1);
+  // キューをつないでいないときも同じ。
+  const bare = setup();
+  delete bare.env.NOTICES;
+  bare.merge({ "mail/members/bob.json": box({ password_generation: 1 }) });
+  await bare.registrar.sync(bare.storage, bare.env);
+  assert.equal((await bare.registrar.pending(bare.storage, bare.env, 2)).length, 1);
 });
 
 test("申請は、24 時間で無効になる", async () => {
@@ -237,6 +273,7 @@ test("admin のパスワード: 失効に失敗したら、成功するまでや
   await context.registrar.alarm(context.storage, context.env);
   await context.registrar.alarm(context.storage, context.env);
   assert.equal(context.github.issues.length, 1, "知らせるのは 1 回だけ");
+  assert.deepEqual(context.notices.filter((item) => item.type === "alert"), [{ type: "alert", kind: "admin-expire" }]);
   assert.ok(context.github.issues[0].body.includes("20 分たっても"));
   assert.equal(context.passwordOf(ADMIN), issued.password);
 

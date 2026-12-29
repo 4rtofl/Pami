@@ -1,7 +1,8 @@
 // メールの登録用の Worker（pami-mail-register）。
 //
 // - 受信箱のパスワードを扱う。失効、メンバーの受信箱のパスワードの設定、admin の受信箱のパスワードの発行。
-// - 外からの接続は受けない。動くきっかけは、キュー（main に定義が入った合図）、PermissionBot からの呼び出し、失効の予定の時刻。
+// - 外からの接続は受けない。動くきっかけは、キュー（main に定義が入った合図）、PamiBot からの呼び出し、失効の予定の時刻。
+// - 申請を受け付けたら、PamiBot にキューで知らせる。Discord の鍵は持たない。
 // - パスワードの値は、保存しない。ログにも、チェックの結果にも、Issue にも書かない。
 // - 申請は、main の定義の世代番号で受け付ける。処理した世代番号を覚えておき、増えた分だけを扱う。
 //
@@ -62,6 +63,14 @@ export function createRegistrar(deps = {}) {
     }
     return changed;
   };
+  // PamiBot に、キューで知らせる。知らせに失敗しても、処理は止めない。メンバーは、コマンドで申請を呼び出せる。
+  const tell = async (env, body) => {
+    try {
+      await env.NOTICES?.send(body);
+    } catch (error) {
+      console.error(`notice: ${error.message}`);
+    }
+  };
   const notice = (lines) =>
     ["受信箱のパスワードの処理で、知らせることが見つかりました。", "", ...lines, ""].join("\n");
 
@@ -77,6 +86,7 @@ export function createRegistrar(deps = {}) {
       const inboxes = [ADMIN, ...members.keys()];
       const state = await load(storage);
       const lines = [];
+      const accepted = new Set();
       let failed = false;
 
       // メンバーでなくなった人の申請は、捨てる。
@@ -120,20 +130,26 @@ export function createRegistrar(deps = {}) {
           const applicant = await env.PAMI.applicant({ path: ADMIN_PATH, generation });
           if (applicant && [...members.values()].includes(applicant.githubId)) {
             state.pending[inbox] = { kind: "issue", generation, githubId: applicant.githubId, at: now() };
-            lines.push("- admin の受信箱のパスワードの発行を受け付けた。申請者が、PermissionBot で受け取る");
+            accepted.add(applicant.githubId);
+            lines.push("- admin の受信箱のパスワードの発行を受け付けた。申請者が、PamiBot で受け取る");
           } else {
             lines.push("- admin の受信箱のパスワードの発行: 申請者がメンバーだと確かめられなかったので、受け付けなかった");
           }
         } else {
           state.pending[inbox] = { kind: "set", generation, githubId: members.get(inbox), at: now() };
-          lines.push(`- ${inbox} の受信箱のパスワードの変更を受け付けた。本人が、PermissionBot で入力する`);
+          accepted.add(members.get(inbox));
+          lines.push(`- ${inbox} の受信箱のパスワードの変更を受け付けた。本人が、PamiBot で入力する`);
         }
         state.set[inbox] = generation;
         await save(storage, state);
       }
       await save(storage, state);
 
+      // 受け付けた申請を、PamiBot に知らせる。知らせるのは、申請者の ID だけである。
+      for (const githubId of accepted) await tell(env, { type: "request", githubId });
+
       if (lines.length === 0) return false;
+      if (accepted.size > 0) lines.push("", "PamiBot から DM が届かないときは、Discord のサーバーで `/pami` を実行する。");
       const again = failed && attempts < MAX_ATTEMPTS;
       await env.PAMI.report({
         sha,
@@ -149,7 +165,7 @@ export function createRegistrar(deps = {}) {
       return again;
     },
 
-    // そのメンバーが使える申請の一覧。PermissionBot が呼ぶ。
+    // そのメンバーが使える申請の一覧。PamiBot が呼ぶ。
     async pending(storage, _env, githubId) {
       const state = await load(storage);
       if (dropExpired(state)) await save(storage, state);
@@ -163,7 +179,7 @@ export function createRegistrar(deps = {}) {
         }));
     },
 
-    // メンバーが入力したパスワードを、本人の受信箱に設定する。PermissionBot が呼ぶ。
+    // メンバーが入力したパスワードを、本人の受信箱に設定する。PamiBot が呼ぶ。
     async submitPassword(storage, env, githubId, password) {
       const state = await load(storage);
       dropExpired(state);
@@ -184,7 +200,7 @@ export function createRegistrar(deps = {}) {
       return { ok: true, inbox };
     },
 
-    // admin の受信箱のパスワードを、乱数で作って発行する。PermissionBot が呼ぶ。返した値は、どこにも残さない。
+    // admin の受信箱のパスワードを、乱数で作って発行する。PamiBot が呼ぶ。返した値は、どこにも残さない。
     async issueAdmin(storage, env, githubId) {
       const state = await load(storage);
       dropExpired(state);
@@ -257,6 +273,7 @@ export function createRegistrar(deps = {}) {
             });
             state.issued.notified = true;
             await save(storage, state);
+            await tell(env, { type: "alert", kind: "admin-expire" });
           } catch (reportError) {
             console.error(`expire: ${reportError.message}`);
           }

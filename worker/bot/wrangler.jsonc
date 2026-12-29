@@ -1,0 +1,18 @@
+// PamiBot（pami-bot）の設定。
+// メンバーと、Discord で認証情報をやり取りする。Discord の鍵を持つ。各サービスを操作する鍵は持たない。
+// アカウントの ID と、シークレットの値は、ここに書かない。
+{
+  "name": "pami-bot",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  // Discord からの通知を受けるので、外に公開する。
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // 値の登録は、登録用の Worker に頼む。呼べるのは、PamiBot のための入り口だけである。
+  "services": [{ "binding": "REGISTER", "service": "pami-mail-register", "entrypoint": "Requests" }],
+  "queues": {
+    // 申請の知らせを受ける。
+    "consumers": [{ "queue": "pami-bot", "max_batch_size": 1, "max_retries": 2 }]
+  }
+}
