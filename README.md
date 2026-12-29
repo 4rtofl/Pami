@@ -56,7 +56,7 @@
 | `worker/dns/` | DNS 専用の Worker（`pami-dns`）。サブドメインのメール用の DNS のレコードを直します |
 | `worker/register/` | メールの登録用の Worker（`pami-mail-register`）。受信箱のパスワードの失効、設定、発行を行います |
 | `worker/bot/` | PamiBot（`pami-bot`）。メンバーと、Discord で認証情報をやり取りします。まだデプロイしていません |
-| `worker/autoconfig/` | 自動設定の Worker（`pami-autoconfig`）。Thunderbird に、メールサーバーの設定を返します |
+| `worker/autoconfig/` | 自動設定の Worker（`pami-autoconfig`）。Thunderbird と Outlook に、メールサーバーの設定を返します |
 
 検査と反映は、Cloudflare Workers で行います。GitHub Actions は使いません。
 外から接続を受けるのは、受付の Worker、PamiBot、自動設定の Worker です。各サービスを操作する鍵は、外から届かない Worker に、1種類ずつ分けて持たせています。詳しくは [メールの仕様](docs/email.md) の「検査と反映の仕組み」にあります。
@@ -88,7 +88,7 @@ npm run deploy:autoconfig # 自動設定の Worker（pami-autoconfig）
 
 `pami-mail-register` は、キュー `pami-bot` に知らせを入れます。このキューは、先に作っておきます。
 
-`pami-autoconfig` をデプロイすると、Cloudflare が、`autoconfig.4rtofl.org` の DNS のレコードと証明書を作ります。この Worker は、Workers Builds につないでいないので、手元からデプロイします。
+`pami-autoconfig` をデプロイすると、Cloudflare が、`autoconfig.4rtofl.org` と `autodiscover.4rtofl.org` の DNS のレコードと証明書を作ります。この Worker は、Workers Builds につないでいないので、手元からデプロイします。
 
 鍵は、Worker のシークレットに置きます。GitHub には置きません。値は、コマンドを実行したあとに入力します。
 
