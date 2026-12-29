@@ -286,13 +286,20 @@ test("承認: メンバー以外からの Pull Request は、承認なしには�
 });
 
 test("承認: 必須にしていない間は、足りなくても失敗にしない。必須にすると、失敗にする", async () => {
-  const report = await approvalOf(adminChange);
-  assert.equal(report.conclusion, "neutral");
-  assert.ok(report.summary.includes("承認を必須にしていない"));
+  const lacking = await approvalOf(adminChange);
+  assert.equal(lacking.conclusion, "neutral");
+  assert.ok(lacking.summary.includes("承認を必須にしていない"));
   assert.equal((await approvalOf({ ...adminChange, mode: "enforce" })).conclusion, "failure");
   // 検査に失敗した Pull Request は、承認がそろっていても、そろったとは言わない。
   const broken = { files: { "mail/members/alice.json": box({ aliases: ["abuse"] }) }, changed: ["mail/members/alice.json"], mode: "enforce" };
   assert.deepEqual(await approvalOf(broken).then((result) => [result.conclusion, result.title]), ["failure", "判定しなかった"]);
+});
+
+test("承認: maintain のときは、足りない承認を表示するだけで、失敗にしない", async () => {
+  const lacking = await approvalOf({ ...adminChange, reviews: [approve(2)], mode: "maintain" });
+  assert.deepEqual([lacking.conclusion, lacking.title], ["neutral", "承認が足りない"]);
+  assert.ok(lacking.summary.includes("足りない承認: carol"));
+  assert.ok(lacking.summary.includes("承認を必須にしていない"));
 });
 
 test("Webhook: レビューが付いたか、取り消されたら、検査をキューに入れる", () => {
