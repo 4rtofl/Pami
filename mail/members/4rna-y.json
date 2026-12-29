@@ -1,6 +1,6 @@
 {
   "aliases": [],
-  "password_generation": 0,
+  "password_generation": 1,
   "stopped_aliases": [],
   "subdomain_aliases": {}
 }
