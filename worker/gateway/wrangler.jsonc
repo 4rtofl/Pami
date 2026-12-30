@@ -20,7 +20,9 @@
     "producers": [
       { "binding": "JOBS", "queue": "pami-jobs" },
       { "binding": "MAIL", "queue": "pami-mail" },
-      { "binding": "REGISTER", "queue": "pami-register" }
+      { "binding": "REGISTER", "queue": "pami-register" },
+      // Cloudflare の反映の進行役（pami-cf）への合図。このキューは、先に作っておく。
+      { "binding": "CLOUDFLARE", "queue": "pami-cf" }
     ],
     "consumers": [{ "queue": "pami-jobs", "max_batch_size": 1, "max_retries": 2 }]
   }

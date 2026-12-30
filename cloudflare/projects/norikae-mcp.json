@@ -1,0 +1,13 @@
+{
+  "owners": "all",
+  "workers": {
+    "norikae-mcp": {
+      "secrets": {
+        "DISCORD_ALLOWED_IDS": 1,
+        "DISCORD_CLIENT_ID": 1,
+        "DISCORD_CLIENT_SECRET": 1,
+        "MCP_BEARER_TOKEN": 1
+      }
+    }
+  }
+}

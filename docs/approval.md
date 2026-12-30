@@ -198,7 +198,7 @@ Pull Request のレベルは、構文だけで決める。同じ Pull Request �
 - レベル1の規則には、`{member}` を必ず書く。承認者は、ファイルの持ち主である。
 - `level` に `"owners"` と書いた規則は、当てはまったファイルを、ファイルの中の持ち主で判定する。この規則のパスには、変数を書けない。レベルと承認者は、「持ち主をファイルの中に書くリソース」の決まりで決まる。
 
-検査と判定は、`"owners"` に対応している。Cloudflare の定義ファイルを置くときに、次の規則を `levels.json` に足す。それまでは、`cloudflare/` の下のファイルは、`default` のレベル3になる。
+Cloudflare の定義ファイルには、次の規則を使う。
 
 ```json
 { "level": "owners", "path": "cloudflare/projects/*.json" }

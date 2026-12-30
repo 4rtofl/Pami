@@ -1,0 +1,14 @@
+// トークンを発行する Worker（pami-cf-account）の設定。
+// どんな権限のトークンも作れる、いちばん強い鍵を持つ。外からの接続は受けない。
+// アカウントの ID と、シークレットの値は、ここに書かない。
+{
+  "name": "pami-cf-account",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // plan のあいだは、トークンを発行も削除もしない。書き換えるのは、apply のときだけ。
+  "vars": { "CLOUDFLARE_MODE": "plan" },
+  "services": [{ "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare", "props": { "caller": "pami-cf-account" } }]
+}

@@ -1,6 +1,7 @@
 // 受付の Worker（pami）の入り口。中身は ../src/gateway.mjs にある。
 
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { requireCaller } from "../src/caller.mjs";
 import { createGateway } from "../src/gateway.mjs";
 
 const gateway = createGateway();
@@ -21,5 +22,21 @@ export class Internal extends WorkerEntrypoint {
   }
   report(result) {
     return gateway.report(this.env, result);
+  }
+}
+
+// Cloudflare の Worker だけが呼べる入り口。呼び出し元は、バインディングの props で確かめる。
+export class Cloudflare extends WorkerEntrypoint {
+  definitions() {
+    requireCaller(this.ctx, ["pami-cf", "pami-cf-account", "pami-cf-data", "pami-cf-workers"]);
+    return gateway.cloudflareDefinitions(this.env);
+  }
+  applicant(request) {
+    requireCaller(this.ctx, ["pami-cf-workers"]);
+    return gateway.cloudflareApplicant(this.env, request);
+  }
+  report(result) {
+    requireCaller(this.ctx, ["pami-cf"]);
+    return gateway.cloudflareReport(this.env, result);
   }
 }

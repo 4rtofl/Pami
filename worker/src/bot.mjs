@@ -1,7 +1,7 @@
 // PamiBot。メンバーと、Discord で認証情報をやり取りする。
 //
 // - 外から届くのは、Discord の通知だけ。署名を確かめる。Discord には常時つながず、届いた通知に返事をする。
-// - 申請の知らせは、メールの登録用の Worker から、キューで届く。届いたら、申請者に DM を送る。
+// - 申請の知らせは、登録用の Worker（メールは pami-mail-register、Cloudflare は pami-cf-workers）から、キューで届く。届いたら、申請者に DM を送る。
 // - 値を各サービスに登録するのは、登録用の Worker である。PamiBot は、各サービスを操作する鍵を持たない。
 // - 値は、渡し終えたら捨てる。ログにも、保存領域にも残さない。発行された値は、本人にだけ見える返事で見せる。
 // - コマンド /emailsetup で、受信箱のパスワードを設定する手順と、メールアプリに設定する値を、本人に DM で送る。
@@ -11,6 +11,7 @@
 import { MAIL_DOMAIN } from "../../tools/lib/config.mjs";
 import { Discord, verifyDiscordSignature } from "./discord.mjs";
 import { IMAP_PORT, SMTP_PORT, mailServerName } from "./mailserver.mjs";
+import { MAX_SECRET } from "./cf-workers.mjs";
 import { MAX_PASSWORD, MIN_PASSWORD, REQUEST_MS } from "./register.mjs";
 
 export const COMMAND = "pami";
@@ -25,6 +26,14 @@ const BUTTON_SET = "pami:set";
 const BUTTON_ISSUE = "pami:issue";
 const MODAL_PASSWORD = "pami:password";
 const INPUT_PASSWORD = "password";
+// Cloudflare の申請のボタンと画面。後ろに、申請の番号を付ける。
+const BUTTON_SECRET = "pami:cf-secret:";
+const BUTTON_VIEW = "pami:cf-view:";
+const MODAL_SECRET = "pami:cf-value:";
+const INPUT_SECRET = "value";
+// 1 通に載せる、Cloudflare の申請の数。
+const MAX_CLOUDFLARE_REQUESTS = 10;
+const BUTTONS_PER_ROW = 5;
 // 登録するコマンド。サーバーの中と、PamiBot との DM で使える。
 export const COMMANDS = [
   {
@@ -52,9 +61,14 @@ const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const reply = (content, extra = {}) => json({ type: MESSAGE, data: { content, flags: EPHEMERAL, ...extra } });
 const unixTime = (ms) => Math.floor(ms / 1000);
+// Discord の文字数の上限に収める。
+const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+// 画面に入力された値を取り出す。
+const inputValue = (interaction, id) =>
+  (interaction.data?.components ?? []).map((item) => item?.component).find((component) => component?.custom_id === id)?.value;
 
 // 申請の一覧から、メッセージの文面とボタンを作る。
-export function requestMessage(requests) {
+export function requestMessage(requests, cloudflare = []) {
   const lines = requests.map((request) =>
     request.kind === "issue"
       ? `- admin の受信箱のパスワードの発行（<t:${unixTime(request.expiresAt)}:R> まで）`
@@ -67,10 +81,23 @@ export function requestMessage(requests) {
   if (requests.some((request) => request.kind === "issue")) {
     buttons.push({ type: 2, style: 4, label: "admin のパスワードを発行する（15 分で失効）", custom_id: BUTTON_ISSUE });
   }
-  return {
-    content: ["受け付けている申請:", ...lines].join("\n"),
-    components: [{ type: 1, components: buttons }],
-  };
+  for (const { id, kind, worker, secret, expiresAt } of cloudflare.slice(0, MAX_CLOUDFLARE_REQUESTS)) {
+    const until = `（<t:${unixTime(expiresAt)}:R> まで）`;
+    if (kind === "secret") {
+      lines.push(`- Worker \`${worker}\` のシークレット \`${clip(secret, 60)}\` の入力${until}`);
+      buttons.push({ type: 2, style: 1, label: clip(`${clip(worker, 30)} の ${secret} を入力する`, 80), custom_id: BUTTON_SECRET + id });
+    } else {
+      lines.push(`- Worker \`${worker}\` の閲覧用のトークンの発行${until}`);
+      buttons.push({ type: 2, style: 4, label: clip(`${worker} の閲覧用のトークンを発行する`, 80), custom_id: BUTTON_VIEW + id });
+    }
+  }
+  const rest = cloudflare.length - MAX_CLOUDFLARE_REQUESTS;
+  if (rest > 0) lines.push(`ほかに ${rest} 件あります。ここにあるものを済ませてから、\`/${COMMAND}\` を実行します。`);
+  const components = [];
+  for (let i = 0; i < buttons.length; i += BUTTONS_PER_ROW) {
+    components.push({ type: 1, components: buttons.slice(i, i + BUTTONS_PER_ROW) });
+  }
+  return { content: ["受け付けている申請:", ...lines].join("\n"), components };
 }
 
 // メールアプリに設定する値の文面を作る。アドレスが分かっているときは、ユーザー名にそのアドレスを書く。
@@ -139,6 +166,9 @@ export function createBot(deps = {}) {
   const discordIdOf = (env, githubId) => memberMap(env).find((member) => member.githubId === githubId)?.discordId ?? null;
   const githubIdOf = (env, discordId) => memberMap(env).find((member) => member.discordId === discordId)?.githubId ?? null;
 
+  // Cloudflare の申請の一覧。つないでいなければ、ないものとして扱う。
+  const cloudflarePending = async (env, githubId) => (env.CLOUDFLARE ? env.CLOUDFLARE.pending(githubId) : []);
+
   // 文面のあとに、メールアプリに設定する値を足す。サーバーの名前が置かれていなければ、足さない。
   function withSettings(env, content, address = null) {
     const serverName = mailServerName(env);
@@ -179,9 +209,19 @@ export function createBot(deps = {}) {
     if (githubId === null) return reply("メンバーとして登録されていないので、使えません。");
 
     if (interaction.type === 2 && interaction.data?.name === COMMAND) {
-      const requests = await env.REGISTER.pending(githubId);
-      if (requests.length === 0) return reply("受け付けている申請は、ありません。");
-      return reply(undefined, requestMessage(requests));
+      const [requests, cloudflare] = await Promise.all([
+        env.REGISTER.pending(githubId),
+        // Cloudflare の側が失敗しても、メールの申請は使えるようにする。
+        cloudflarePending(env, githubId).catch((error) => {
+          console.error(`cloudflare: ${error.message}`);
+          return null;
+        }),
+      ]);
+      const missing = cloudflare === null ? "Cloudflare の申請は、読めませんでした。時間を置いて、もう一度試してください。" : null;
+      if (requests.length === 0 && !cloudflare?.length) return reply(missing ?? "受け付けている申請は、ありません。");
+      const message = requestMessage(requests, cloudflare ?? []);
+      if (missing) message.content += `\n${missing}`;
+      return reply(undefined, message);
     }
 
     if (interaction.type === 2 && interaction.data?.name === COMMAND_SETUP) {
@@ -241,15 +281,59 @@ export function createBot(deps = {}) {
     }
 
     if (interaction.type === 5 && interaction.data?.custom_id === MODAL_PASSWORD) {
-      const input = (interaction.data.components ?? [])
-        .map((item) => item?.component)
-        .find((component) => component?.custom_id === INPUT_PASSWORD);
-      const password = input?.value;
+      const password = inputValue(interaction, INPUT_PASSWORD);
       return later(env, ctx, interaction, async () => {
         const result = await env.REGISTER.submitPassword(githubId, password);
         if (!result.ok) return `設定できませんでした。${result.reason}`;
         return withSettings(env, `${result.inbox} の受信箱のパスワードを設定しました。`, `${result.inbox}@${MAIL_DOMAIN}`);
       });
+    }
+
+    const customId = interaction.data?.custom_id;
+    if (env.CLOUDFLARE && typeof customId === "string") {
+      if (interaction.type === 3 && customId.startsWith(BUTTON_SECRET)) {
+        const id = customId.slice(BUTTON_SECRET.length);
+        const request = (await env.CLOUDFLARE.pending(githubId)).find((item) => item.id === id && item.kind === "secret");
+        if (!request) return reply("受け付けている申請が、ありません。使ったあとか、期限が切れています。");
+        return json({
+          type: MODAL,
+          data: {
+            custom_id: MODAL_SECRET + id,
+            title: "Worker のシークレット",
+            components: [
+              {
+                type: 18,
+                label: "値",
+                description: `${clip(request.worker, 30)} の ${clip(request.secret, 40)}。入力した文字は伏せられない`,
+                component: { type: 4, custom_id: INPUT_SECRET, style: 2, min_length: 1, max_length: MAX_SECRET, required: true },
+              },
+            ],
+          },
+        });
+      }
+
+      if (interaction.type === 5 && customId.startsWith(MODAL_SECRET)) {
+        const id = customId.slice(MODAL_SECRET.length);
+        const value = inputValue(interaction, INPUT_SECRET);
+        return later(env, ctx, interaction, async () => {
+          const result = await env.CLOUDFLARE.submitSecret(githubId, id, value);
+          if (!result.ok) return `登録できませんでした。${result.reason}`;
+          return `Worker \`${result.worker}\` のシークレット \`${result.secret}\` を登録しました。`;
+        });
+      }
+
+      if (interaction.type === 3 && customId.startsWith(BUTTON_VIEW)) {
+        const id = customId.slice(BUTTON_VIEW.length);
+        return later(env, ctx, interaction, async () => {
+          const result = await env.CLOUDFLARE.issueView(githubId, id);
+          if (!result.ok) return `発行できませんでした。${result.reason}`;
+          return [
+            `Worker \`${result.worker}\` の閲覧用のトークン: \`${result.value}\``,
+            `<t:${unixTime(result.expiresAt)}:D> に期限が切れます。この表示は、本人にだけ見えます。`,
+            ...(result.leftover ? ["前のトークンを消せませんでした。時間を置いて、もう一度発行してください。"] : []),
+          ].join("\n");
+        });
+      }
     }
 
     return reply("この操作は、使えません。");
@@ -298,10 +382,12 @@ export function createBot(deps = {}) {
           return false;
         }
         // 合図の中身は信じない。申請が本当にあるかを、登録用の Worker に確かめる。
-        const requests = await env.REGISTER.pending(job.githubId);
+        // 知らせてきた側の申請だけを送る。もう片方の申請を、二重に知らせないため。
+        const cloudflare = job.source === "cloudflare";
+        const requests = cloudflare ? await cloudflarePending(env, job.githubId) : await env.REGISTER.pending(job.githubId);
         if (requests.length === 0) return false;
         try {
-          await discord.sendDm(discordId, requestMessage(requests));
+          await discord.sendDm(discordId, cloudflare ? requestMessage([], requests) : requestMessage(requests));
         } catch (error) {
           // DM を受け取らない設定のメンバーには、送れない。本人が、サーバーでコマンドを使う。
           // 送れなかったことは、ログに残す。誰に送れなかったかは、書かない。

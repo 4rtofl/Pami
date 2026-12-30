@@ -1,0 +1,76 @@
+{
+  "owners": "all",
+  "queues": [
+    "pami-bot",
+    "pami-cf",
+    "pami-jobs",
+    "pami-mail",
+    "pami-register"
+  ],
+  "workers": {
+    "pami": {
+      "secrets": {
+        "GITHUB_APP_ID": 1,
+        "GITHUB_APP_PRIVATE_KEY": 1,
+        "GITHUB_WEBHOOK_SECRET": 1
+      }
+    },
+    "pami-autoconfig": {
+      "secrets": {
+        "MAIL_SERVER_NAME": 1
+      }
+    },
+    "pami-bot": {
+      "secrets": {
+        "DISCORD_APPLICATION_ID": 1,
+        "DISCORD_BOT_TOKEN": 1,
+        "DISCORD_PUBLIC_KEY": 1,
+        "MAIL_SERVER_NAME": 1,
+        "MEMBER_DISCORD_IDS": 1
+      }
+    },
+    "pami-cf": {
+      "secrets": {
+        "CLOUDFLARE_ACCOUNT_ID": 1,
+        "CLOUDFLARE_API_TOKEN": 1
+      }
+    },
+    "pami-cf-account": {
+      "secrets": {
+        "CLOUDFLARE_ACCOUNT_ID": 1,
+        "CLOUDFLARE_API_TOKEN": 1
+      }
+    },
+    "pami-cf-data": {
+      "secrets": {
+        "CLOUDFLARE_ACCOUNT_ID": 1,
+        "CLOUDFLARE_API_TOKEN": 1
+      }
+    },
+    "pami-cf-workers": {
+      "secrets": {
+        "CLOUDFLARE_ACCOUNT_ID": 1,
+        "CLOUDFLARE_API_TOKEN": 1,
+        "CLOUDFLARE_BUILDS_TOKEN": 1
+      }
+    },
+    "pami-dns": {
+      "secrets": {
+        "CLOUDFLARE_API_TOKEN": 1,
+        "CLOUDFLARE_ZONE_ID": 1
+      }
+    },
+    "pami-mail": {
+      "secrets": {
+        "XSERVER_API_KEY": 1,
+        "XSERVER_SERVER_NAME": 1
+      }
+    },
+    "pami-mail-register": {
+      "secrets": {
+        "XSERVER_API_KEY": 1,
+        "XSERVER_SERVER_NAME": 1
+      }
+    }
+  }
+}

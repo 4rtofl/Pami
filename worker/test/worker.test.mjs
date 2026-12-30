@@ -30,6 +30,7 @@ function setup({ files = {}, accounts = {}, keys = true } = {}) {
     JOBS: queue("JOBS"),
     MAIL: queue("MAIL"),
     REGISTER: queue("REGISTER"),
+    CLOUDFLARE: queue("CLOUDFLARE"),
   };
   const worker = createGateway({ fetch: github.fetch });
 
@@ -136,6 +137,7 @@ test("Webhook: main への push で、反映と、検査のやり直しをキュ
     { queue: "MAIL", body: { type: "apply" } },
     { queue: "REGISTER", body: { type: "sync" } },
     { queue: "JOBS", body: { type: "recheck" } },
+    { queue: "CLOUDFLARE", body: { type: "apply" } },
   ]);
 });
 
@@ -348,7 +350,7 @@ test("GitHub App の鍵がなければ、GitHub にもエックスサーバー�
 
 test("それぞれの Worker は、ほかの Worker の鍵を持たない", () => {
   const { env, mailEnv, dnsEnv } = setup();
-  const secrets = (target) => Object.keys(target).filter((key) => /^(GITHUB_APP|GITHUB_WEBHOOK|XSERVER|CLOUDFLARE)/.test(key)).sort();
+  const secrets = (target) => Object.keys(target).filter((key) => /^(GITHUB_APP|GITHUB_WEBHOOK|XSERVER|CLOUDFLARE)_/.test(key)).sort();
   assert.deepEqual(secrets(env), ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_WEBHOOK_SECRET"]);
   assert.deepEqual(secrets(mailEnv), ["XSERVER_API_KEY", "XSERVER_SERVER_NAME"]);
   assert.deepEqual(secrets(dnsEnv), ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ZONE_ID"]);

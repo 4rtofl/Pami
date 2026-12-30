@@ -1,0 +1,34 @@
+{
+  "d1": [
+    "bobert"
+  ],
+  "owners": "all",
+  "queues": [
+    "bobert-ingest",
+    "bobert-respond"
+  ],
+  "r2": [
+    "bobert-knowledge"
+  ],
+  "vectorize": {
+    "bobert-messages": {
+      "dimensions": 1024,
+      "metric": "cosine"
+    }
+  },
+  "workers": {
+    "bobert": {
+      "secrets": {
+        "ADMIN_TOKEN": 1,
+        "ALERT_WEBHOOK_URL": 1,
+        "CREDENTIAL_ENCRYPTION_KEYS": 1,
+        "DISCORD_APPLICATION_ID": 1,
+        "DISCORD_BOT_TOKEN": 1,
+        "DISCORD_PUBLIC_KEY": 1,
+        "GITHUB_APP_CLIENT_ID": 1,
+        "GITHUB_APP_CLIENT_SECRET": 1,
+        "GITHUB_APP_SLUG": 1
+      }
+    }
+  }
+}
