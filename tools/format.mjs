@@ -16,6 +16,7 @@ const walk = (dir) => {
   }
 };
 walk("mail");
+walk("cloudflare");
 
 let failed = false;
 for (const path of files) {

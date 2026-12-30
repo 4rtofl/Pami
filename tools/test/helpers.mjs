@@ -23,8 +23,29 @@ export const LEVELS = {
     { level: 3, path: "docs/approval.md" },
     { level: 2, path: "docs/**" },
     { level: 2, path: "README.md" },
+    { level: "owners", path: "cloudflare/projects/*.json" },
+    { level: 2, path: "cloudflare/hostnames.json" },
+    { level: 3, path: "cloudflare/account.json" },
   ],
 };
+
+export const ACCOUNT = {
+  known_tokens: ["admin-token"],
+  limits: { d1: 3, kv: 3, queues: 5, r2: 3, vectorize: 2, workers: 5 },
+  max_deletions: 3,
+  project_limits: {},
+  protected: [],
+  zones: ["4rtofl.org", "gasho.app"],
+};
+
+// Cloudflare の定義ファイル。projects は、プロジェクトの名前から中身への対応。
+export function cloudflareFiles(projects = {}, { hostnames = {}, routes = {}, account = {} } = {}) {
+  return {
+    "cloudflare/account.json": { ...ACCOUNT, ...account },
+    "cloudflare/hostnames.json": { hostnames, routes },
+    ...Object.fromEntries(Object.entries(projects).map(([name, value]) => [`cloudflare/projects/${name}.json`, value])),
+  };
+}
 
 export function box(overrides = {}) {
   return { aliases: [], password_generation: 0, stopped_aliases: [], subdomain_aliases: {}, ...overrides };

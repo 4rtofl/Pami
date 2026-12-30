@@ -94,3 +94,31 @@ test("レベル3は、申請者以外の全員で通る", () => {
 test("レベル0は、承認なしで通る", () => {
   assert.equal(isApproved(run(["mail/members/alice.json"]), [], "alice"), true);
 });
+
+test("持ち主で決める規則: ファイルが読めないか、形が合わなければレベル3", () => {
+  const path = "cloudflare/projects/foo.json";
+  const text = (value) => JSON.stringify(value, null, 2) + "\n";
+  const at = (main, head) =>
+    judge([path], 1, LEVELS, MEMBERS, {
+      main: new Map(main === undefined ? [] : [[path, main]]),
+      head: new Map(head === undefined ? [] : [[path, head]]),
+    }).level;
+  const good = text({ owners: ["alice"] });
+  assert.equal(at(good, good), 0);
+  assert.equal(at(undefined, undefined), 3);
+  for (const bad of [null, "{", '{"owners":["alice"]}', text([]), text({}), text({ owners: [] }), text({ owners: "alice" }), text({ owners: ["mallory"] }), text({ owners: ["alice"], removed: [] })]) {
+    assert.equal(at(bad, good), 3, String(bad));
+    assert.equal(at(good, bad), 3, String(bad));
+  }
+  // 中身を渡さなければ、レベル3になる。
+  assert.equal(judge([path], 1, LEVELS, MEMBERS).level, 3);
+});
+
+test("持ち主で決める規則: ほかのファイルと合わせて、いちばん高いレベルになる", () => {
+  const path = "cloudflare/projects/foo.json";
+  const main = new Map([[path, JSON.stringify({ owners: ["alice", "bob"] }, null, 2) + "\n"]]);
+  const judgement = judge([path, "mail/subdomains.json"], 1, LEVELS, MEMBERS, { main, head: main });
+  assert.deepEqual([judgement.level, judgement.owners], [2, ["bob"]]);
+  assert.equal(isApproved(judgement, ["carol"], "alice"), false);
+  assert.equal(isApproved(judgement, ["bob"], "alice"), true);
+});

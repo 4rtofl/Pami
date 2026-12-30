@@ -1,6 +1,7 @@
 // 2つの定義を比べて、変更を操作の一覧にする。
 // Pull Request に出す一覧と、世代番号の検査に使う。レベルの判定には使わない。
 
+import { diffCloudflare } from "./cloudflare/changes.mjs";
 import { ADMIN } from "./repo.mjs";
 
 function added(before, after) {
@@ -50,12 +51,14 @@ function boxOperations(owner, file, before, after, errors) {
 const EMPTY_BOX = { aliases: [], password_generation: 0, stopped_aliases: [], subdomain_aliases: {} };
 
 // before が null のときは、何もない状態からの変更として扱う。
-export function diffOperations(before, after) {
+// context は、申請者（applicant）と、main の定義（main）。誰が出せるかを決めた変更の検査に使う。省くと、その検査をしない。
+export function diffOperations(before, after, context = {}) {
   const errors = [];
   const operations = [];
   const base = before ?? {
     members: [],
     mail: { admin: EMPTY_BOX, members: {}, subdomains: [], revocations: {} },
+    cloudflare: null,
   };
 
   const oldNames = base.members.map((member) => member.name);
@@ -92,6 +95,14 @@ export function diffOperations(before, after) {
       errors.push(`mail/revocations.json: ${name} の世代番号は、1つずつしか増やせない（${old} から ${generation}）`);
     }
   }
+
+  const cloudflare = diffCloudflare(base.cloudflare, after.cloudflare, {
+    main: context.main?.cloudflare ?? base.cloudflare,
+    applicant: context.applicant,
+    memberNames: newNames,
+  });
+  operations.push(...cloudflare.operations);
+  errors.push(...cloudflare.errors);
 
   return { operations, errors };
 }
