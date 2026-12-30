@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
-import { box, defaultFiles, FakeClient } from "../../tools/test/helpers.mjs";
+import { box, cloudflareFiles, defaultFiles, FakeClient } from "../../tools/test/helpers.mjs";
 import { CloudflareDns } from "../src/cloudflare.mjs";
 import { createDns } from "../src/dns.mjs";
 import { createGateway, jobsFor } from "../src/gateway.mjs";
@@ -489,4 +489,28 @@ test("GitHub が落ちているときは、やり直す", async () => {
   const { github, runJob } = setup();
   github.down = true;
   assert.deepEqual(await runJob({ type: "apply" }), { delaySeconds: 60 });
+});
+
+test("検査: Cloudflare のプロジェクトは、main の持ち主で判定する。Pull Request の中で書き換えても効かない", async () => {
+  const before = cloudflareFiles({ foo: { owners: ["bob"] } });
+  const after = cloudflareFiles({ foo: { owners: ["alice"], d1: ["foo-db"] } });
+  const { github, env, runJob } = setup({ files: before });
+  env.APPROVAL_MODE = "enforce";
+  addPull(github, { files: after, changed: ["cloudflare/projects/foo.json"] });
+  await runJob({ type: "check", number: 5 });
+  assert.deepEqual(github.checkRuns.map((run) => run.conclusion), ["success", "failure"]);
+  assert.ok(github.checkRuns[0].output.summary.includes("承認が要るメンバー: bob"));
+  assert.ok(github.checkRuns[1].output.summary.includes("足りない承認: bob"));
+
+  github.reviews.set(5, [{ user: { id: 2 }, state: "APPROVED", commit_id: "head1" }]);
+  await runJob({ type: "check", number: 5 });
+  assert.equal(github.checkRuns[3].conclusion, "success");
+});
+
+test("反映: Cloudflare の定義は、メールの Worker に渡さない。誤りがあっても、メールの反映は止まらない", async () => {
+  const { github, worker, env, runJob } = setup({ files: { "cloudflare/projects/foo.json": "{" } });
+  const { files } = await worker.definitions(env);
+  assert.equal(files.some(([path]) => path.startsWith("cloudflare/")), false);
+  await runJob({ type: "apply" });
+  assert.equal(github.checkRuns[0].conclusion, "success");
 });

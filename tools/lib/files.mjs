@@ -25,6 +25,7 @@ export function readDefinitionFiles(root) {
   visit("members.json", false);
   visit("levels.json", false);
   visit("mail", true);
+  visit("cloudflare", true);
   return files;
 }
 

@@ -1,11 +1,12 @@
 // 定義ファイルを読んで検査する。
-// 決まりは docs/approval.md と docs/email.md にある。
+// 決まりは docs/approval.md、docs/email.md、docs/cloudflare.md にある。
 // ここで読むのは、ファイルごとに決まった項目だけ。決まっていない項目があれば、誤りにする。
 
 // ファイルの読み方は決めない。パスから中身への対応（Map）を受け取る。
 // 手元のフォルダーから読むときは files.mjs、GitHub から読むときは worker/src/github.mjs が、この対応を作る。
 
-import { parseCanonical } from "./canonical.mjs";
+import { isCloudflarePath, loadCloudflare } from "./cloudflare/definitions.mjs";
+import { checkKeys, checkSorted, isPlainObject, readJson } from "./shape.mjs";
 
 // メンバーのファイルには書けない名前。docs/email.md の「予約した名前」。
 export const RESERVED_NAMES = [
@@ -27,71 +28,24 @@ export const ADMIN = "admin";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const BOX_KEYS = ["aliases", "password_generation", "stopped_aliases", "subdomain_aliases"];
 
-function isPlainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function isCount(value) {
   return Number.isInteger(value) && value >= 0;
 }
 
 // 定義ファイルとして読むパス。
 export function isDefinitionPath(path) {
-  return path === "members.json" || path === "levels.json" || path === "mail" || path.startsWith("mail/");
-}
-
-// ふつうのファイルだけを読む。中身が null のものは、シンボリックリンクなどの、ふつうのファイルではないもの。
-function readJson(files, path, errors) {
-  if (!files.has(path)) {
-    errors.push(`${path}: ファイルがない`);
-    return null;
-  }
-  const text = files.get(path);
-  if (text === null) {
-    errors.push(`${path}: ふつうのファイルではない（シンボリックリンクやフォルダーは置けない）`);
-    return null;
-  }
-  const result = parseCanonical(text);
-  if (result.error) {
-    errors.push(`${path}: ${result.error}`);
-    return null;
-  }
-  return result.value;
-}
-
-function checkKeys(value, keys, path, errors) {
-  if (!isPlainObject(value)) {
-    errors.push(`${path}: オブジェクトではない`);
-    return false;
-  }
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  if (actual.join(",") !== expected.join(",")) {
-    errors.push(`${path}: 項目は ${expected.join("、")} でなければならない（今は ${actual.join("、") || "なし"}）`);
-    return false;
-  }
-  return true;
+  return (
+    path === "members.json" ||
+    path === "levels.json" ||
+    path === "mail" ||
+    path.startsWith("mail/") ||
+    isCloudflarePath(path)
+  );
 }
 
 // 名前の配列。名前の順に並び、重なりがないこと。
 function checkNames(value, path, errors) {
-  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
-    errors.push(`${path}: 名前の配列ではない`);
-    return false;
-  }
-  let ok = true;
-  for (const name of value) {
-    if (!NAME.test(name)) {
-      errors.push(`${path}: 名前「${name}」は使えない（小文字の英数字とハイフン、32 文字まで）`);
-      ok = false;
-    }
-  }
-  const sorted = [...new Set(value)].sort();
-  if (sorted.join(",") !== value.join(",")) {
-    errors.push(`${path}: 名前の順に並べ、同じ名前を2回書かない`);
-    ok = false;
-  }
-  return ok;
+  return checkSorted(value, path, errors, (name) => NAME.test(name), "小文字の英数字とハイフン、32 文字まで");
 }
 
 function checkMembers(value, errors) {
@@ -141,7 +95,10 @@ function checkLevels(value, errors) {
   for (const [index, rule] of value.rules.entries()) {
     const at = `${path} の規則 ${index + 1}`;
     if (!checkKeys(rule, ["level", "path"], at, errors)) continue;
-    if (!isLevel(rule.level)) errors.push(`${at}: level が 0 から 3 の整数ではない`);
+    // "owners" は、持ち主をファイルの中に書くリソースの規則。レベルは、ファイルの中の持ち主で決まる。
+    if (!isLevel(rule.level) && rule.level !== "owners") {
+      errors.push(`${at}: level が 0 から 3 の整数か "owners" ではない`);
+    }
     if (typeof rule.path !== "string" || rule.path === "") {
       errors.push(`${at}: path が文字列ではない`);
       continue;
@@ -151,6 +108,9 @@ function checkLevels(value, errors) {
       if (variable !== "{applicant}" && variable !== "{member}") {
         errors.push(`${at}: 変数 ${variable} は使えない`);
       }
+    }
+    if (rule.level === "owners" && variables.length > 0) {
+      errors.push(`${at}: "owners" の規則には、変数を書けない`);
     }
     if (rule.level === 1 && !rule.path.includes("{member}")) {
       errors.push(`${at}: レベル1の規則には {member} が要る`);
@@ -297,6 +257,8 @@ export function loadDefinitions(files) {
     }
   }
 
+  const cloudflare = loadCloudflare(files, { members, mailSubdomains: [...subdomains, ...RESERVED_SUBDOMAINS] }, errors);
+
   const emptyBox = () => ({
     aliases: [],
     password_generation: 0,
@@ -314,6 +276,8 @@ export function loadDefinitions(files) {
         subdomains,
         revocations,
       },
+      // cloudflare/ がまだないリポジトリでは null。
+      cloudflare,
     },
   };
 }

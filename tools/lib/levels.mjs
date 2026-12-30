@@ -1,6 +1,10 @@
 // Pull Request のレベルの判定。
-// 使うのは、変更されたファイルのパス、申請者の GitHub のアカウントの ID、メンバーの一覧だけ。
+// 使うのは、変更されたファイルのパス、申請者の GitHub のアカウントの ID、メンバーの一覧と、
+// 持ち主をファイルの中に書くファイルの、決まった欄（owners と removed）だけ。
 // 決まりは docs/approval.md にある。
+
+import { parseCanonical } from "./canonical.mjs";
+import { isPlainObject } from "./shape.mjs";
 
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -33,7 +37,7 @@ function compile(pattern, applicantName, memberNames) {
   return new RegExp(`^${source}$`);
 }
 
-// 1つのファイルのレベルと、持ち主（レベル1のとき）を返す。
+// 1つのファイルに当てはまる規則のレベルと、持ち主（レベル1のとき）を返す。
 export function levelOfPath(path, applicantName, levels, memberNames) {
   for (const rule of levels.rules) {
     const regexp = compile(rule.path, applicantName, memberNames);
@@ -45,9 +49,47 @@ export function levelOfPath(path, applicantName, levels, memberNames) {
   return { level: levels.default, owner: null };
 }
 
+// 持ち主をファイルの中に書くファイルから、判定に使う欄だけを読む。読めないか、形が合わないときは null。
+function ownersOf(text) {
+  if (typeof text !== "string") return null;
+  const { value } = parseCanonical(text);
+  if (!isPlainObject(value)) return null;
+  const { owners, removed = {} } = value;
+  const isNames = (list) => Array.isArray(list) && list.every((name) => typeof name === "string");
+  if (owners !== "all" && (!isNames(owners) || owners.length === 0)) return null;
+  if (!isPlainObject(removed) || !Object.values(removed).every(isNames)) return null;
+  return { owners, removed };
+}
+
+// 持ち主をファイルの中に書くファイルの、レベルと、承認が要る持ち主を返す。
+// main は、main にあるファイルの対応。head は、Pull Request の中のファイルの対応。
+function levelByOwners(path, applicantName, memberNames, { main, head }) {
+  const strict = { level: 3, owners: [] };
+  const texts = [main, head].filter((files) => files?.has(path)).map((files) => files.get(path));
+  const found = texts.map(ownersOf);
+  if (found.length === 0 || found.includes(null)) return strict;
+
+  const everyone = found.filter((item) => item.owners === "all").length;
+  if (everyone > 0) {
+    // 全員のものにする変更と、全員のものでなくする変更。
+    if (everyone < found.length) return strict;
+    const before = main?.has(path) ? found[0].removed : {};
+    const after = head?.has(path) ? found.at(-1).removed : {};
+    const adds = Object.entries(after).some(([kind, names]) => names.some((name) => !(before[kind] ?? []).includes(name)));
+    return adds ? strict : { level: 2, owners: [] };
+  }
+
+  const owners = [...new Set(found.flatMap((item) => item.owners))].sort();
+  // 一覧にいない持ち主は、承認できない。
+  if (!owners.every((name) => memberNames.includes(name))) return strict;
+  const others = owners.filter((name) => name !== applicantName);
+  return { level: others.length > 0 ? 1 : 0, owners: others };
+}
+
 // Pull Request のレベルと、承認が要るメンバーを返す。
 // paths には、名前を変えたファイルの元のパスと新しいパスの両方を入れる。
-export function judge(paths, applicantId, levels, members) {
+// contents は { main, head }。どちらも、パスから中身への対応（Map）。規則が "owners" のファイルにだけ使う。
+export function judge(paths, applicantId, levels, members, contents = {}) {
   const memberNames = members.map((member) => member.name);
   const applicant = members.find((member) => member.github_id === applicantId);
   const applicantName = applicant ? applicant.name : null;
@@ -56,10 +98,14 @@ export function judge(paths, applicantId, levels, members) {
   const owners = new Set();
   const files = [];
   for (const path of paths) {
-    const result = levelOfPath(path, applicantName, levels, memberNames);
+    const rule = levelOfPath(path, applicantName, levels, memberNames);
+    const result =
+      rule.level === "owners"
+        ? levelByOwners(path, applicantName, memberNames, contents)
+        : { level: rule.level, owners: rule.level === 1 && rule.owner !== null ? [rule.owner] : [] };
     files.push({ path, ...result });
     if (result.level > level) level = result.level;
-    if (result.level === 1 && result.owner !== null) owners.add(result.owner);
+    if (result.level === 1) for (const owner of result.owners) owners.add(owner);
   }
 
   const others = memberNames.filter((name) => name !== applicantName);

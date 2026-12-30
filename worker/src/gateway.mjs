@@ -8,6 +8,7 @@
 // GitHub に書くもの（チェックの結果と Issue）には、用途の名前だけを書く。
 
 import { approverNames, missingApprovals } from "../../tools/lib/levels.mjs";
+import { isCloudflarePath } from "../../tools/lib/cloudflare/definitions.mjs";
 import { checkReport } from "../../tools/lib/report.mjs";
 import { GitHub, verifySignature } from "./github.mjs";
 
@@ -183,10 +184,12 @@ export function createGateway(deps = {}) {
     // ここから下は、反映の Worker と登録用の Worker だけが呼ぶ。
 
     // main の今の定義を返す。files は、パスと中身の組の配列。
+    // メールの Worker に渡すので、Cloudflare の定義は除く。Cloudflare の定義の誤りで、メールの反映を止めないため。
     async definitions(env) {
       const github = makeGitHub(env);
       const sha = await github.branchHead(BRANCH);
-      return { sha, files: [...(await github.definitionFiles(sha))] };
+      const files = await github.definitionFiles(sha);
+      return { sha, files: [...files].filter(([path]) => !isCloudflarePath(path)) };
     },
 
     // main で、あるファイルの世代番号を generation にした Pull Request を出した人を返す。

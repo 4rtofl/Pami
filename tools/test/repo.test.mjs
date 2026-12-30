@@ -136,3 +136,10 @@ test("手で書いた JSON が読めないと誤り", () => {
   writeFileSync(join(root, "mail/admin.json"), "{");
   assert.ok(has(loadRepo(root).errors, "JSON として読めない"));
 });
+
+test("levels.json: owners の規則には、変数を書けない。知らないレベルは誤り", () => {
+  const levels = (rule) => errorsOf({ "levels.json": { default: 3, rules: [rule] } });
+  assert.deepEqual(levels({ level: "owners", path: "cloudflare/projects/*.json" }), []);
+  assert.ok(has(levels({ level: "owners", path: "cloudflare/{member}.json" }), "変数を書けない"));
+  assert.ok(has(levels({ level: "owner", path: "cloudflare/projects/*.json" }), "level が"));
+});
