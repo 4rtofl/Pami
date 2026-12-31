@@ -1,0 +1,22 @@
+{
+  "owners": "all",
+  "workers": {
+    "gasho-daemon-install": {},
+    "gasho-github-events": {
+      "secrets": {
+        "GITHUB_APP_PRIVATE_KEY": 1,
+        "GITHUB_WEBHOOK_SECRET": 1
+      }
+    },
+    "gasho-gpui-install": {},
+    "gasho-hub-install": {},
+    "gasho-release-trigger": {
+      "secrets": {
+        "GITHUB_APP_PRIVATE_KEY": 1
+      }
+    },
+    "gasho-senju-install": {},
+    "gasho-site": {},
+    "gasho-web-install": {}
+  }
+}

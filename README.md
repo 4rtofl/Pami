@@ -37,7 +37,7 @@
 
 - 定義ファイルは、リソースの種類ごとのフォルダーに置きます。レベルごとのフォルダーには分けません。ファイルごとのレベルは、`levels.json` に書きます。
 - メールの持ち主や届け先は、ファイルの中に書きません。どのファイルに書いたかで決まります。
-- 複数のメンバーで持つことがある Cloudflare のプロジェクトは、持ち主を、ファイルの中の `owners` に書きます。誰の承認が要るかは、持ち主で決まります。この仕組みは、まだ動いていません。
+- 複数のメンバーで持つことがある Cloudflare のプロジェクトは、持ち主を、ファイルの中の `owners` に書きます。誰の承認が要るかは、持ち主で決まります。Cloudflare への反映は、まだ動いていません。
 - メンバーの一覧は `members.json` に置き、GitHub のアカウントの ID で見分けます。
 - 1つの Pull Request に複数の操作を入れると、いちばん高いレベルとして扱います。レベル1の操作が入っていれば、そのメンバー本人の承認も要ります。
 - 承認のあとに新しい変更を push すると、承認はやり直しになります。
@@ -68,6 +68,7 @@
 node tools/format.mjs   # 決まった整形に直す
 node tools/check.mjs    # 定義ファイルを検査する
 node --test             # テストを走らせる
+node tools/cloudflare-plan.mjs # Cloudflare の今の状態と定義を比べる（読み取りのトークンが要る）
 ```
 
 Worker は、`main` に変更が入ると、Cloudflare の Workers Builds が自動でデプロイします。メールのための4つの Worker を、それぞれこのリポジトリの `main` につないであります。PamiBot と自動設定の Worker は、まだつないでいないので、手元からデプロイします。ビルドが走るのは、`worker/` か `tools/` の下が変わったときだけです。`main` 以外のブランチは、ビルドしません。Pull Request のコードを、デプロイ用の鍵がある場所で動かさないためです。
@@ -85,7 +86,13 @@ npm run deploy:mail       # メールの反映の Worker（pami-mail）
 npm run deploy:register   # メールの登録用の Worker（pami-mail-register）
 npm run deploy:bot        # PamiBot（pami-bot）
 npm run deploy:autoconfig # 自動設定の Worker（pami-autoconfig）
+npm run deploy:cf-account # Cloudflare のトークンを発行する Worker（pami-cf-account）
+npm run deploy:cf-data    # D1 などを作る、消す Worker（pami-cf-data）
+npm run deploy:cf-workers # Worker を作る、消す Worker（pami-cf-workers）
+npm run deploy:cf         # Cloudflare の反映の進行役（pami-cf）
 ```
+
+`pami` は、キュー `pami-cf` に合図を入れます。このキューも、先に作っておきます。`pami-bot` は `pami-cf-workers` を呼ぶので、`pami-cf-workers` を先にデプロイします。
 
 `pami-mail-register` は、キュー `pami-bot` に知らせを入れます。このキューは、先に作っておきます。
 
@@ -117,6 +124,9 @@ npx wrangler secret put XSERVER_API_KEY --config mail/wrangler.jsonc
 | `pami-bot` | `MEMBER_DISCORD_IDS` | GitHub のアカウントの ID から Discord のユーザー ID への対応表（JSON） |
 | `pami-bot` | `MAIL_SERVER_NAME` | メールアプリに設定する、エックスサーバーのホスト名。`pami-autoconfig` と同じ値を入れます。なくてもかまいません |
 | `pami-autoconfig` | `MAIL_SERVER_NAME` | メールアプリに設定する、エックスサーバーのホスト名 |
+| `pami-cf`、`pami-cf-data`、`pami-cf-workers`、`pami-cf-account` | `CLOUDFLARE_API_TOKEN` | Cloudflare の API トークン。権限は、Worker ごとに違います（[Cloudflare の管理](docs/cloudflare.md)の「仕組み」） |
+| `pami-cf`、`pami-cf-data`、`pami-cf-workers`、`pami-cf-account` | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウントの ID |
+| `pami-cf-workers` | `CLOUDFLARE_BUILDS_TOKEN` | Workers Builds の設定を書く、管理者のトークン |
 
 ## このリポジトリは公開されています
 

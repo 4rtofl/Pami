@@ -1,0 +1,14 @@
+// D1、KV、Queue、R2、Vectorize を書く Worker（pami-cf-data）の設定。
+// この 5 種類を書く鍵を持つ。外からの接続は受けない。
+// アカウントの ID と、シークレットの値は、ここに書かない。
+{
+  "name": "pami-cf-data",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // plan のあいだは、することの一覧を書くだけで、Cloudflare を書き換えない。書き換えるのは、apply のときだけ。
+  "vars": { "CLOUDFLARE_MODE": "plan" },
+  "services": [{ "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare", "props": { "caller": "pami-cf-data" } }]
+}

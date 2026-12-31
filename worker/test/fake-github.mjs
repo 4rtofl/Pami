@@ -83,11 +83,15 @@ export class FakeGitHub {
       return json((this.reviews.get(Number(match[1])) ?? []).slice((page - 1) * 100, page * 100));
     }
     if (path === "/commits" && method === "GET") {
-      return json((this.history.get(searchParams.get("path")) ?? []).map((sha) => ({ sha })));
+      const page = Number(searchParams.get("page") ?? 1);
+      const perPage = Number(searchParams.get("per_page") ?? 30);
+      const commits = (this.history.get(searchParams.get("path")) ?? []).map((sha) => ({ sha }));
+      return json(commits.slice((page - 1) * perPage, page * perPage));
     }
     if ((match = path.match(/^\/commits\/([^/]+)\/pulls$/))) return json(this.commitPulls.get(match[1]) ?? []);
     if ((match = path.match(/^\/contents\/(.+)$/))) {
       const value = this.commits.get(searchParams.get("ref"))?.[match[1]];
+      if (value === undefined) return json({ message: "Not Found" }, 404);
       if (typeof value !== "string") return json({ type: "symlink" });
       return json({ type: "file", encoding: "base64", content: Buffer.from(value, "utf8").toString("base64") });
     }

@@ -1,0 +1,17 @@
+{
+  "d1": [
+    "lms-mcp"
+  ],
+  "owners": "all",
+  "workers": {
+    "lms-mcp": {
+      "secrets": {
+        "ALLOWED_DISCORD_IDS": 1,
+        "DISCORD_CLIENT_SECRET": 1,
+        "ENCRYPTION_KEY": 1,
+        "MOODLE_URL": 1,
+        "SESSION_SECRET": 1
+      }
+    }
+  }
+}

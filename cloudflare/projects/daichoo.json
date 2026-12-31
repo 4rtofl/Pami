@@ -1,0 +1,14 @@
+{
+  "owners": "all",
+  "workers": {
+    "daichoo": {
+      "secrets": {
+        "DISCORD_APPLICATION_ID": 1,
+        "DISCORD_BOT_TOKEN": 1,
+        "DISCORD_PUBLIC_KEY": 1,
+        "GITHUB_APP_PRIVATE_KEY": 1,
+        "GITHUB_TOKEN": 1
+      }
+    }
+  }
+}

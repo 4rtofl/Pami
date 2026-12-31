@@ -1,0 +1,15 @@
+{
+  "hostnames": {
+    "cli.sigw.4rtofl.org": "sigw",
+    "gasho.app": "gasho-site",
+    "portal.sigw.4rtofl.org": "sigw",
+    "si.sigw.4rtofl.org": "sigw"
+  },
+  "routes": {
+    "gasho.4rtofl.org/daemon/*": "gasho-daemon-install",
+    "gasho.4rtofl.org/gpui/*": "gasho-gpui-install",
+    "gasho.4rtofl.org/hub/*": "gasho-hub-install",
+    "gasho.4rtofl.org/senju/*": "gasho-senju-install",
+    "gasho.4rtofl.org/web/*": "gasho-web-install"
+  }
+}

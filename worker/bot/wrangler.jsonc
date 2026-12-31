@@ -10,7 +10,11 @@
   "preview_urls": false,
   "observability": { "enabled": true },
   // 値の登録は、登録用の Worker に頼む。呼べるのは、PamiBot のための入り口だけである。
-  "services": [{ "binding": "REGISTER", "service": "pami-mail-register", "entrypoint": "Requests" }],
+  // props は、呼び出し元を確かめるために使う。
+  "services": [
+    { "binding": "REGISTER", "service": "pami-mail-register", "entrypoint": "Requests" },
+    { "binding": "CLOUDFLARE", "service": "pami-cf-workers", "entrypoint": "Requests", "props": { "caller": "pami-bot" } }
+  ],
   "queues": {
     // 申請の知らせを受ける。
     "consumers": [{ "queue": "pami-bot", "max_batch_size": 1, "max_retries": 2 }]

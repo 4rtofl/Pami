@@ -22,6 +22,18 @@
       "path": "mail/revocations.json"
     },
     {
+      "level": "owners",
+      "path": "cloudflare/projects/*.json"
+    },
+    {
+      "level": 2,
+      "path": "cloudflare/hostnames.json"
+    },
+    {
+      "level": 3,
+      "path": "cloudflare/account.json"
+    },
+    {
       "level": 3,
       "path": "members.json"
     },
