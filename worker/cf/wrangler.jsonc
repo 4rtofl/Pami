@@ -8,15 +8,24 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
+  // Worker どうしの呼び出しを確かめる鍵の名前。値は、シークレットに置く。1 つでもなければ、デプロイは失敗する。
+  "secrets": {
+    "required": [
+      "KEY_SELF",
+      "KEY_TO_PAMI",
+      "KEY_TO_PAMI_CF_DATA",
+      "KEY_TO_PAMI_CF_WORKERS"
+    ]
+  },
   "triggers": {
     // 1時間ごとに、定義と Cloudflare を照合する。
     "crons": ["23 * * * *"]
   },
-  // 書き込みは、鍵を持つ Worker に頼む。props は、呼び出し元を確かめるために使う。
+  // 書き込みは、鍵を持つ Worker に頼む。
   "services": [
-    { "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare", "props": { "caller": "pami-cf" } },
-    { "binding": "DATA", "service": "pami-cf-data", "entrypoint": "Reflect", "props": { "caller": "pami-cf" } },
-    { "binding": "WORKERS", "service": "pami-cf-workers", "entrypoint": "Reflect", "props": { "caller": "pami-cf" } }
+    { "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare" },
+    { "binding": "DATA", "service": "pami-cf-data", "entrypoint": "Reflect" },
+    { "binding": "WORKERS", "service": "pami-cf-workers", "entrypoint": "Reflect" }
   ],
   // リソースの名前と ID の対応を置く。
   "durable_objects": {

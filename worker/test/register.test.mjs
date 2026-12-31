@@ -4,6 +4,7 @@ import { box, defaultFiles, FakeClient } from "../../tools/test/helpers.mjs";
 import { createGateway } from "../src/gateway.mjs";
 import { createRegistrar, EXPIRE_MS, NOTICE_MS, passwordProblem, REQUEST_MS, RETRY_MS } from "../src/register.mjs";
 import { FakeGitHub, KEYS, REPO } from "./fake-github.mjs";
+import { guarded, keyFor } from "./keys.mjs";
 
 const DOMAIN = "4rtofl.org";
 const ADMIN = `admin@${DOMAIN}`;
@@ -41,11 +42,12 @@ function setup({ files = {}, keys = true } = {}) {
   const notices = [];
   const env = {
     NOTICES: { send: async (body) => notices.push(structuredClone(body)) },
-    PAMI: {
+    KEY_TO_PAMI: keyFor("pami-mail-register", "pami"),
+    PAMI: guarded(keyFor("pami-mail-register", "pami"), {
       definitions: () => gateway.definitions(gatewayEnv),
       applicant: (request) => gateway.applicant(gatewayEnv, structuredClone(request)),
       report: (result) => gateway.report(gatewayEnv, structuredClone(result)),
-    },
+    }),
     ...(keys ? { XSERVER_API_KEY: "key", XSERVER_SERVER_NAME: "server" } : {}),
   };
   const clock = { now: 1_000_000 };
@@ -268,6 +270,7 @@ test("admin のパスワード: 失効に失敗したら、成功するまでや
   await context.registrar.alarm(context.storage, context.env);
   assert.equal(context.storage.alarm, context.clock.now + RETRY_MS);
   assert.equal(context.github.issues.length, 0);
+  assert.equal(await context.registrar.adminOverdue(context.storage), false);
 
   context.clock.now += NOTICE_MS - EXPIRE_MS;
   await context.registrar.alarm(context.storage, context.env);
@@ -276,11 +279,13 @@ test("admin のパスワード: 失効に失敗したら、成功するまでや
   assert.deepEqual(context.notices.filter((item) => item.type === "alert"), [{ type: "alert", kind: "admin-expire" }]);
   assert.ok(context.github.issues[0].body.includes("20 分たっても"));
   assert.equal(context.passwordOf(ADMIN), issued.password);
+  assert.equal(await context.registrar.adminOverdue(context.storage), true);
 
   context.xserver.broken.clear();
   await context.registrar.alarm(context.storage, context.env);
   assert.notEqual(context.passwordOf(ADMIN), issued.password);
   assert.equal(context.state().issued, null);
+  assert.equal(await context.registrar.adminOverdue(context.storage), false);
 });
 
 test("admin のパスワード: 失効のときに、足された転送先を消して知らせる", async () => {
@@ -359,7 +364,7 @@ test("定義に誤りがあるときと、鍵がないときは、パスワー�
 test("受付の Worker は、決まったファイル以外の申請者を調べない", async () => {
   const context = setup();
   context.merge({ "mail/members/bob.json": box({ password_generation: 1 }) }, { path: "mail/members/bob.json", pull: 2 });
-  assert.equal(await context.env.PAMI.applicant({ path: "mail/members/bob.json", generation: 1 }), null);
-  assert.equal(await context.env.PAMI.applicant({ path: "mail/admin.json", generation: "1" }), null);
-  assert.equal(await context.env.PAMI.applicant(null), null);
+  assert.equal(await context.env.PAMI.applicant({ path: "mail/members/bob.json", generation: 1 }, context.env.KEY_TO_PAMI), null);
+  assert.equal(await context.env.PAMI.applicant({ path: "mail/admin.json", generation: "1" }, context.env.KEY_TO_PAMI), null);
+  assert.equal(await context.env.PAMI.applicant(null, context.env.KEY_TO_PAMI), null);
 });

@@ -8,6 +8,17 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": true },
+  // Worker どうしの呼び出しを確かめる鍵の名前。値は、シークレットに置く。1 つでもなければ、デプロイは失敗する。
+  "secrets": {
+    "required": [
+      "KEY_FROM_PAMI_CF",
+      "KEY_FROM_PAMI_CF_ACCOUNT",
+      "KEY_FROM_PAMI_CF_DATA",
+      "KEY_FROM_PAMI_CF_WORKERS",
+      "KEY_FROM_PAMI_MAIL",
+      "KEY_FROM_PAMI_MAIL_REGISTER"
+    ]
+  },
   "vars": {
     // Webhook を受け付けるリポジトリ。ほかのリポジトリからの知らせは捨てる。
     "GITHUB_REPOSITORY": "4rtofl/Pami",

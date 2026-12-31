@@ -8,6 +8,7 @@
 import { pendingRemovals, reconcile, rememberNames, removalProblem } from "../../tools/lib/cloudflare/plan.mjs";
 import { readDataState, readState } from "../../tools/lib/cloudflare/state.mjs";
 import { loadDefinitions } from "../../tools/lib/repo.mjs";
+import { keyTo } from "./caller.mjs";
 import { cloudflareApi } from "./cf-common.mjs";
 
 // wrangler.jsonc の max_retries（2）に 1 を足した数。
@@ -23,10 +24,10 @@ export function createCf(deps = {}) {
     const lines = [];
     let failed = false;
     const steps = [
-      ["D1、KV、キュー、R2、Vectorize を作る", false, () => env.DATA.reflect(sha)],
-      ["Worker を作る、直す", false, () => env.WORKERS.reflect(sha)],
-      ["Worker を消す、外す", true, () => env.WORKERS.cleanup(sha)],
-      ["D1、KV、キュー、R2、Vectorize を消す", true, () => env.DATA.cleanup(sha)],
+      ["D1、KV、キュー、R2、Vectorize を作る", false, () => env.DATA.reflect(sha, keyTo(env, "pami-cf-data"))],
+      ["Worker を作る、直す", false, () => env.WORKERS.reflect(sha, keyTo(env, "pami-cf-workers"))],
+      ["Worker を消す、外す", true, () => env.WORKERS.cleanup(sha, keyTo(env, "pami-cf-workers"))],
+      ["D1、KV、キュー、R2、Vectorize を消す", true, () => env.DATA.cleanup(sha, keyTo(env, "pami-cf-data"))],
     ];
     for (const [title, removes, run] of steps) {
       if (removes && failed) {
@@ -47,14 +48,17 @@ export function createCf(deps = {}) {
   }
 
   async function run(env, memory, mode, attempts) {
-    const { sha, files } = await env.PAMI.definitions();
+    const { sha, files } = await env.PAMI.definitions(keyTo(env, "pami"));
     // main に入ったときだけ、結果をコミットに残す。
     const report = (kind, conclusion, title, lines, issue) =>
-      env.PAMI.report({
-        sha,
-        check: mode === "apply" ? { kind, conclusion, title, summary: lines.join("\n") } : undefined,
-        issue,
-      });
+      env.PAMI.report(
+        {
+          sha,
+          check: mode === "apply" ? { kind, conclusion, title, summary: lines.join("\n") } : undefined,
+          issue,
+        },
+        keyTo(env, "pami"),
+      );
 
     const { errors, model } = loadDefinitions(new Map(files));
     if (errors.length > 0) {
@@ -98,7 +102,7 @@ export function createCf(deps = {}) {
       if (again) return true;
     }
 
-    const [state, placed, names] = await Promise.all([readState(api, cloudflare), env.WORKERS.placed(), memory.load()]);
+    const [state, placed, names] = await Promise.all([readState(api, cloudflare), env.WORKERS.placed(keyTo(env, "pami-cf-workers")), memory.load()]);
     const { notices, pending } = reconcile(cloudflare, state, { placed, names });
     await memory.save(rememberNames(cloudflare, state, names));
     const lines = [

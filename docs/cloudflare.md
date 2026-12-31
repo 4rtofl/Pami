@@ -2,7 +2,7 @@
 
 Org の Cloudflare アカウントにあるリソースを、このリポジトリの Pull Request で管理する。メンバーは、Cloudflare にログインしない。Worker やデータベースが要るときは、定義ファイルを変える Pull Request を出す。
 
-> 現在は構築中です。コードはできていますが、鍵を置いてデプロイするまで、仕組みは動きません。「進め方」に、できているものを書きます。
+> 現在は構築中です。仕組みは、`plan`（計画だけの動かし方）で動いています。チェックの結果に一覧を書くだけで、Cloudflare は書き換えません。「進め方」に、できているものを書きます。
 
 ## 目的
 
@@ -360,16 +360,6 @@ Org のドメイン（`4rtofl.org`、`gasho.app`）のホスト名を Worker に
 
 鍵を、役割ごとの Worker に分ける。どの Worker も、外からの接続を受けない。
 
-同じアカウントの Worker は、ほかのどの Worker にも、Service bindings を付けられる。そのため、4つの Worker の入り口と、受付の Worker の Cloudflare 用の入り口は、呼び出し元を確かめる。確かめるのは、バインディングの `props` に書いた、呼び出し元の名前（`caller`）である。`props` は、呼ばれる側の Worker をデプロイできる人しか付けられない。名前が合わない呼び出しは、断る。
-
-| 入り口 | 呼べる Worker |
-|---|---|
-| `pami` の `Cloudflare` | `pami-cf`、`pami-cf-data`、`pami-cf-workers`、`pami-cf-account`。申請者を調べるのは `pami-cf-workers` だけ、結果を書くのは `pami-cf` だけ |
-| `pami-cf-data` の `Reflect` | `pami-cf` |
-| `pami-cf-workers` の `Reflect` | `pami-cf` |
-| `pami-cf-workers` の `Requests` | `pami-bot` |
-| `pami-cf-account` の `Tokens` | `pami-cf-workers` |
-
 | Worker | 役割 | 持っている鍵 | 動くきっかけ |
 |---|---|---|---|
 | `pami-cf` | 反映の進行役。照合 | アカウントの読み取りだけ | 受付の Worker がキュー `pami-cf` に入れる合図。1時間ごとの起動 |
@@ -387,7 +377,67 @@ Org のドメイン（`4rtofl.org`、`gasho.app`）のホスト名を Worker に
 | `pami-cf-workers` | `CLOUDFLARE_BUILDS_TOKEN` | 管理者のトークン。Workers Builds Configuration の編集と、Workers Scripts の読み取り |
 | `pami-cf-account` | `CLOUDFLARE_API_TOKEN` | Account API Tokens Write、Workers Metadata Read-Only、Workers R2 Storage Metadata Read |
 
-どの Worker にも、`CLOUDFLARE_ACCOUNT_ID` を、シークレットとして入れる。
+Workers R2 Storage Metadata Read は、ダッシュボードでは選べない。API でトークンに付ける。
+
+どの Worker にも、`CLOUDFLARE_ACCOUNT_ID` を、シークレットとして入れる。Worker どうしの呼び出しを確かめる鍵も入れる（「呼び出し元の確認」）。
+
+### 呼び出し元の確認
+
+同じアカウントの Worker は、ほかのどの Worker の入り口にも、どの Durable Object にも、バインディングを付けて直接呼べる。Cloudflare の側では、呼び出し元を絞れない（「確かめたこと」）。そのため、このリポジトリの Worker は、共有の鍵で呼び出し元を確かめる。メールの Worker も、同じである。
+
+- 鍵は、呼ぶ Worker と呼ばれる Worker の組ごとに、別の値にする。両方の Worker の、ふつうのシークレットに置く。Secrets Store には置かない。どの Worker も、バインディングを付けて読めるためである。
+- 呼ぶ側は、鍵を最後の引数で渡す。呼ばれる側は、自分のシークレットと比べ、違えば断る。どこまで一致したかが時間に出ないように、ハッシュを最後まで比べる。
+- シークレットが、ない、空、32 文字より短いときは、必ず断る。
+- Durable Object のメソッドも、入り口とは別に、毎回確かめる。その Worker だけが持つ鍵（`KEY_SELF`）を使う。`alarm` は、Cloudflare だけが呼べるので、確かめない。
+- 鍵の値は、ログ、誤りの文面、チェックの結果、Issue に書かない。キューにも入れない。
+
+| 入り口 | 呼べる Worker |
+|---|---|
+| `pami` の `Internal` | `pami-mail`、`pami-mail-register`。申請者を調べるのは `pami-mail-register` だけ |
+| `pami` の `Cloudflare` | `pami-cf`、`pami-cf-data`、`pami-cf-workers`、`pami-cf-account`。申請者を調べるのは `pami-cf-workers` だけ、結果を書くのは `pami-cf` だけ |
+| `pami-dns` の `Dns` | `pami-mail` |
+| `pami-mail-register` の `Requests` | `pami-bot` |
+| `pami-cf-data` の `Reflect` | `pami-cf` |
+| `pami-cf-workers` の `Reflect` | `pami-cf` |
+| `pami-cf-workers` の `Requests` | `pami-bot` |
+| `pami-cf-account` の `Tokens` | `pami-cf-workers` |
+
+シークレットの名前は、呼ぶ側が `KEY_TO_<呼ばれる Worker>`、呼ばれる側が `KEY_FROM_<呼ぶ Worker>` である。Worker の名前を大文字にし、`-` を `_` に変えて書く。同じ行の2つには、同じ値を入れる。
+
+| 呼ぶ Worker | シークレット | 呼ばれる Worker | シークレット |
+|---|---|---|---|
+| `pami-mail` | `KEY_TO_PAMI` | `pami` | `KEY_FROM_PAMI_MAIL` |
+| `pami-mail-register` | `KEY_TO_PAMI` | `pami` | `KEY_FROM_PAMI_MAIL_REGISTER` |
+| `pami-cf` | `KEY_TO_PAMI` | `pami` | `KEY_FROM_PAMI_CF` |
+| `pami-cf-data` | `KEY_TO_PAMI` | `pami` | `KEY_FROM_PAMI_CF_DATA` |
+| `pami-cf-workers` | `KEY_TO_PAMI` | `pami` | `KEY_FROM_PAMI_CF_WORKERS` |
+| `pami-cf-account` | `KEY_TO_PAMI` | `pami` | `KEY_FROM_PAMI_CF_ACCOUNT` |
+| `pami-mail` | `KEY_TO_PAMI_DNS` | `pami-dns` | `KEY_FROM_PAMI_MAIL` |
+| `pami-bot` | `KEY_TO_PAMI_MAIL_REGISTER` | `pami-mail-register` | `KEY_FROM_PAMI_BOT` |
+| `pami-bot` | `KEY_TO_PAMI_CF_WORKERS` | `pami-cf-workers` | `KEY_FROM_PAMI_BOT` |
+| `pami-cf` | `KEY_TO_PAMI_CF_DATA` | `pami-cf-data` | `KEY_FROM_PAMI_CF` |
+| `pami-cf` | `KEY_TO_PAMI_CF_WORKERS` | `pami-cf-workers` | `KEY_FROM_PAMI_CF` |
+| `pami-cf-workers` | `KEY_TO_PAMI_CF_ACCOUNT` | `pami-cf-account` | `KEY_FROM_PAMI_CF_WORKERS` |
+
+このほかに、`pami-cf`、`pami-cf-workers`、`pami-mail-register` に、`KEY_SELF` を入れる。3つとも、別の値にする。
+
+値は、`openssl rand -hex 32` で作り、管理者が wrangler で入れる。PamiBot は使わない。入れ替えるときは、組の両方を続けて入れ替える。片方だけが新しいあいだ、その組の呼び出しは断られる。
+
+名前は、`wrangler.jsonc` の `secrets.required` と、`cloudflare/projects/pami.json` にも書く。`secrets.required` の名前のシークレットがないと、`wrangler deploy` は失敗し、前のコードが動き続ける。Service bindings と名前がそろっていることは、テストで確かめる。
+
+### キューの合図
+
+キューにも、同じアカウントのどの Worker からでも、合図を入れられると考える。受け取る Worker は、合図の中身を信じない。にせの合図が届いても、次のようになるので、合図には鍵を付けない。
+
+| キュー | にせの合図が届いたとき |
+|---|---|
+| `pami-cf` | `main` の今の定義で、反映か照合をやり直すだけである。消す数の上限も、同じように効く |
+| `pami-jobs` | GitHub から読み直して、Pull Request を検査し直すだけである。番号が正の整数でなければ、捨てる |
+| `pami-mail` | `main` の今の定義で、反映か照合をやり直すだけである。消すものは、次に `main` が動いたときに消すものと同じである |
+| `pami-register` | `main` の世代番号が増えていて、まだ処理していない分だけを処理する。処理が済んでいれば、何もしない |
+| `pami-bot` | 申請があること、失効が遅れていることを、登録用の Worker に確かめてから、DM を送る。コマンドの登録は、決まった内容を登録し直すだけである |
+
+合図の数は、制限していない。合図を続けて入れられると、処理が遅れたり、同じ DM が何度も届いたりすることはある。
 
 ### 反映の順
 
@@ -501,6 +551,9 @@ Org のドメイン（`4rtofl.org`、`gasho.app`）のホスト名を Worker に
 - Worker 1つに絞ったトークン（Individual Workers Editor）で、その Worker へのデプロイ、シークレットの登録、定期実行の変更ができた。`wrangler` でも使えた。
 - そのトークンでは、ほかの Worker の読み書き、Worker の新規作成と削除、ゾーンのルートとカスタムドメインの追加、DNS の読み取り、D1 や R2 の一覧は、断られた。
 - そのトークンで、ほかのプロジェクトの D1、R2、Queue、Vectorize へのバインディングと、ほかの Worker への Service bindings を付けたデプロイが、通った。
+- そのトークンで、ほかの Worker への Service bindings に、好きな `props` を付けたデプロイも通った。呼ばれた側には、偽の名前がそのまま届いた。Cloudflare の文書の説明とは違った。`props` では、呼び出し元を確かめられない。
+- そのトークンで、ほかの Worker の Durable Object への直接のバインディング（`script_name`）を付けたデプロイも通った。Worker の入り口を通らずに、メソッドを呼べた。
+- 共有の鍵を引数で渡し、呼ばれる側のシークレットと比べる形では、偽の値と、値のない呼び出しの両方が断られた。
 - そのトークンで、Worker のタグを書き換えられた。タグを書かないデプロイでは、タグは残った。
 - トークンを発行する権限だけを持つアカウントのトークンで、Worker 1つに絞ったトークンと、R2 のバケット1つに絞ったトークンを、API で発行できた。値の作り直しと削除もできた。消したトークンは、すぐに使えなくなった。
 - トークンを発行する権限を持つトークンは、自分が持たない権限のトークンも発行できた。
@@ -508,25 +561,28 @@ Org のドメイン（`4rtofl.org`、`gasho.app`）のホスト名を Worker に
 - リソース1つに絞れる権限があるのは、Worker と R2 のバケットだけだった。D1、KV、Queue、Vectorize の権限は、アカウント全体にしか付けられなかった。
 - D1、R2、Queue には、タグの欄がなかった。
 - Workers Builds は、API でつなげた（このリポジトリの Worker で確かめた）。
+- 「仕組み」の鍵の表に書いた権限の名前で、トークンを作れた。Workers R2 Storage Metadata Read だけは、ダッシュボードで選べず、API で付けた。
+- 空の Worker を作り、タグを付けられた。シークレットの登録と削除、ルートの登録と削除もできた。
+- D1、KV、キュー、R2、Vectorize を、作って消せた。中身のある R2 のバケットを消す呼び出しは、断られた（状態 409）。
+- Workers Builds につながっていない Worker の設定を読むと、状態 404 が返った。
+- 管理者の API トークンで、ビルド用のトークンを、登録して消せた。
+- `plan` で、反映と照合が動いた。作るものと消すものは 0 件、持ち主のタグを付けるものは 14 件だった。
 
 ## まだ確かめていないこと
 
 鍵を作ってデプロイするときに確かめる。結果によっては、この仕様を見直す。
 
 - Worker に絞ったトークンを使った、Workers Builds の実際のビルド。登録までを確かめた。
-- 管理者のトークン（API トークン）で、Workers Builds の設定を書けるかどうか。ログインして得た鍵では書けた。
+- 管理者の API トークンで、Workers Builds の接続を、作る、直す、外せるかどうか。ログインして得た鍵ではつなげた。
 - キューの受け取り側の設定を含む `wrangler deploy` が、Worker に絞ったトークンで通るかどうか。
 - カスタムドメインを付けるのに要る権限。
-- 「仕組み」の鍵の表に書いた、権限の名前。鍵を作るときに、Cloudflare の一覧で確かめる。
 - 読み取りだけの権限で、Worker のバインディングとシークレットの名前を読めるかどうか。
 - 監査ログから、どのトークンの操作かを見分けられるかどうか。試したときは、見分けられなかった。
 - Individual Workers Metadata Read-Only のトークンで、`wrangler tail` が使えるかどうか。Cloudflare の文書には、使えるとある。
 - PamiBot の「発行」の流れ。実地では、まだ使っていない（[認証情報の受け渡し](credentials.md)）。
-- `props` による呼び出し元の確認。`props` を付けない Worker と、ほかの名前を付けた Worker からの呼び出しが、断られること。Cloudflare の文書には、`props` は呼ばれる側をデプロイできる人しか付けられない、とある。
-- 空の Worker を作る呼び出しと、公開を止める呼び出し。
-- カスタムドメインとルートを、付ける、付け替える、外す呼び出し。
-- Workers Builds につながっていない Worker の設定を読んだときに、状態 404 が返るかどうか。
-- 中身のある R2 のバケットを消す呼び出しが、断られるかどうか。文書には、空のバケットだけを消せるとある。
+- `secrets.required` に書いたシークレットがないときに、`wrangler deploy` が失敗し、前のコードが動き続けること。
+- 作った Worker の公開を止める呼び出し。
+- カスタムドメインを、付ける、付け替える、外す呼び出し。ルートの付け替え。
 - PamiBot の入力の画面で、4000 文字までの、複数行の値を受けられるかどうか。
 
 ## 進め方
@@ -535,13 +591,14 @@ Org のドメイン（`4rtofl.org`、`gasho.app`）のホスト名を Worker に
 
 - この仕様。
 - 定義ファイルの検査と、持ち主で決める承認の判定。
-- 4つの Worker と、手元で使うコマンドのコード。まだデプロイしていない。
+- 4つの Worker と、手元で使うコマンド。4つの Worker と PamiBot は、`plan` でデプロイしてある。
+- 共有の鍵による、呼び出し元の確認のコード。
 - PamiBot の、Worker のシークレットの入力と、閲覧用のトークンの発行のコード。
 - 今あるリソースの定義。持ち主は、どのプロジェクトも `"all"` にしてある。
 
 ### これから行うこと
 
-1. 鍵を作り、4つの Worker と PamiBot をデプロイする（「立ち上げのとき」）。`plan` で動かして、一覧を確かめる。
+1. 共有の鍵を入れて、すべての Worker をデプロイする（「呼び出し元の確認」）。
 2. 「まだ確かめていないこと」を、試験用のプロジェクトで確かめる。
 3. `apply` に変える。
 4. プロジェクトごとに、持ち主を決めて、`owners` を直す。
@@ -553,7 +610,7 @@ Org のドメイン（`4rtofl.org`、`gasho.app`）のホスト名を Worker に
 1. キュー `pami-cf` を作る。受付の Worker は、このキューがないとデプロイできない。
 2. Cloudflare のダッシュボードで、「仕組み」の表のトークンを作る。トークンの名前は、`pami:` で始めない。この仕組みが発行したトークンと見分けられず、定義にないものとして消されるためである。作ったアカウントのトークンの名前は、`cloudflare/account.json` の `known_tokens` に書く。
 3. 新しい Worker を、手元からデプロイする。順は、`pami-cf-account`、`pami-cf-data`、`pami-cf-workers`、`pami-cf` である。呼ばれる Worker を先に置く。どれも `plan` のままにする。
-4. 1つデプロイするたびに、その Worker のシークレットを入れる。
+4. 1つデプロイするたびに、その Worker のシークレットを入れる。`secrets.required` に書いた鍵だけは、最初のデプロイのときに、`--secrets-file` で一緒に渡す。ないと、デプロイが失敗する。渡すファイルは、リポジトリの外に置き、終わったら消す。
 5. PamiBot を、手元からデプロイする。`pami-cf-workers` を呼ぶので、そのあとに行う。
 6. 新しい4つの Worker を、Workers Builds につなぐ。
 7. Cloudflare の GitHub App を、Org のすべてのリポジトリに入れる。Org の所有者が行う。

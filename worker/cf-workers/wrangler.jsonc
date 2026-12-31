@@ -8,11 +8,21 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
+  // Worker どうしの呼び出しを確かめる鍵の名前。値は、シークレットに置く。1 つでもなければ、デプロイは失敗する。
+  "secrets": {
+    "required": [
+      "KEY_FROM_PAMI_BOT",
+      "KEY_FROM_PAMI_CF",
+      "KEY_SELF",
+      "KEY_TO_PAMI",
+      "KEY_TO_PAMI_CF_ACCOUNT"
+    ]
+  },
   // plan のあいだは、することの一覧を書くだけで、Cloudflare を書き換えない。申請も受け付けない。書き換えるのは、apply のときだけ。
   "vars": { "CLOUDFLARE_MODE": "plan" },
   "services": [
-    { "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare", "props": { "caller": "pami-cf-workers" } },
-    { "binding": "ACCOUNT", "service": "pami-cf-account", "entrypoint": "Tokens", "props": { "caller": "pami-cf-workers" } }
+    { "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare" },
+    { "binding": "ACCOUNT", "service": "pami-cf-account", "entrypoint": "Tokens" }
   ],
   // この仕組みが入れたものの名前と、処理した世代番号と、受け付けた申請を置く。値は置かない。
   "durable_objects": {

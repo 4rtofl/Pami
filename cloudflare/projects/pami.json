@@ -12,7 +12,13 @@
       "secrets": {
         "GITHUB_APP_ID": 1,
         "GITHUB_APP_PRIVATE_KEY": 1,
-        "GITHUB_WEBHOOK_SECRET": 1
+        "GITHUB_WEBHOOK_SECRET": 1,
+        "KEY_FROM_PAMI_CF": 1,
+        "KEY_FROM_PAMI_CF_ACCOUNT": 1,
+        "KEY_FROM_PAMI_CF_DATA": 1,
+        "KEY_FROM_PAMI_CF_WORKERS": 1,
+        "KEY_FROM_PAMI_MAIL": 1,
+        "KEY_FROM_PAMI_MAIL_REGISTER": 1
       }
     },
     "pami-autoconfig": {
@@ -25,6 +31,8 @@
         "DISCORD_APPLICATION_ID": 1,
         "DISCORD_BOT_TOKEN": 1,
         "DISCORD_PUBLIC_KEY": 1,
+        "KEY_TO_PAMI_CF_WORKERS": 1,
+        "KEY_TO_PAMI_MAIL_REGISTER": 1,
         "MAIL_SERVER_NAME": 1,
         "MEMBER_DISCORD_IDS": 1
       }
@@ -32,42 +40,61 @@
     "pami-cf": {
       "secrets": {
         "CLOUDFLARE_ACCOUNT_ID": 1,
-        "CLOUDFLARE_API_TOKEN": 1
+        "CLOUDFLARE_API_TOKEN": 1,
+        "KEY_SELF": 1,
+        "KEY_TO_PAMI": 1,
+        "KEY_TO_PAMI_CF_DATA": 1,
+        "KEY_TO_PAMI_CF_WORKERS": 1
       }
     },
     "pami-cf-account": {
       "secrets": {
         "CLOUDFLARE_ACCOUNT_ID": 1,
-        "CLOUDFLARE_API_TOKEN": 1
+        "CLOUDFLARE_API_TOKEN": 1,
+        "KEY_FROM_PAMI_CF_WORKERS": 1,
+        "KEY_TO_PAMI": 1
       }
     },
     "pami-cf-data": {
       "secrets": {
         "CLOUDFLARE_ACCOUNT_ID": 1,
-        "CLOUDFLARE_API_TOKEN": 1
+        "CLOUDFLARE_API_TOKEN": 1,
+        "KEY_FROM_PAMI_CF": 1,
+        "KEY_TO_PAMI": 1
       }
     },
     "pami-cf-workers": {
       "secrets": {
         "CLOUDFLARE_ACCOUNT_ID": 1,
         "CLOUDFLARE_API_TOKEN": 1,
-        "CLOUDFLARE_BUILDS_TOKEN": 1
+        "CLOUDFLARE_BUILDS_TOKEN": 1,
+        "KEY_FROM_PAMI_BOT": 1,
+        "KEY_FROM_PAMI_CF": 1,
+        "KEY_SELF": 1,
+        "KEY_TO_PAMI": 1,
+        "KEY_TO_PAMI_CF_ACCOUNT": 1
       }
     },
     "pami-dns": {
       "secrets": {
         "CLOUDFLARE_API_TOKEN": 1,
-        "CLOUDFLARE_ZONE_ID": 1
+        "CLOUDFLARE_ZONE_ID": 1,
+        "KEY_FROM_PAMI_MAIL": 1
       }
     },
     "pami-mail": {
       "secrets": {
+        "KEY_TO_PAMI": 1,
+        "KEY_TO_PAMI_DNS": 1,
         "XSERVER_API_KEY": 1,
         "XSERVER_SERVER_NAME": 1
       }
     },
     "pami-mail-register": {
       "secrets": {
+        "KEY_FROM_PAMI_BOT": 1,
+        "KEY_SELF": 1,
+        "KEY_TO_PAMI": 1,
         "XSERVER_API_KEY": 1,
         "XSERVER_SERVER_NAME": 1
       }

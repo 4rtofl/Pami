@@ -8,6 +8,7 @@ import { createGateway, jobsFor } from "../src/gateway.mjs";
 import { createMail } from "../src/mail.mjs";
 import { FakeCloudflare, TOKEN, ZONE_ID } from "./fake-cloudflare.mjs";
 import { FakeGitHub, KEYS, REPO } from "./fake-github.mjs";
+import { guarded, keyFor } from "./keys.mjs";
 
 const SECRET = "webhook-secret";
 const DOMAIN = "4rtofl.org";
@@ -50,11 +51,13 @@ function setup({ files = {}, accounts = {}, keys = true } = {}) {
   // 反映の Worker。エックスサーバーの鍵だけを持つ。受付の Worker は PAMI を、DNS 専用の Worker は DNS を通して呼ぶ。
   const mailEnv = {
     MAIL: queue("MAIL"),
-    DNS: { sync: (request) => dns.sync(dnsEnv, structuredClone(request)) },
-    PAMI: {
+    KEY_TO_PAMI: keyFor("pami-mail", "pami"),
+    KEY_TO_PAMI_DNS: keyFor("pami-mail", "pami-dns"),
+    DNS: guarded(keyFor("pami-mail", "pami-dns"), { sync: (request) => dns.sync(dnsEnv, structuredClone(request)) }),
+    PAMI: guarded(keyFor("pami-mail", "pami"), {
       definitions: () => worker.definitions(env),
       report: (result) => worker.report(env, structuredClone(result)),
-    },
+    }),
     ...(keys ? { XSERVER_API_KEY: "key", XSERVER_SERVER_NAME: "server" } : {}),
   };
   const mail = createMail({ xserver: () => xserver });
@@ -515,4 +518,12 @@ test("反映: Cloudflare の定義は、メールの Worker に渡さない。�
   assert.equal(files.some(([path]) => path.startsWith("cloudflare/")), false);
   await runJob({ type: "apply" });
   assert.equal(github.checkRuns[0].conclusion, "success");
+});
+
+test("検査: 番号が正の整数でない合図は、GitHub を呼ばずに捨てる", async () => {
+  const { github, runJob } = setup();
+  for (const number of [undefined, null, "5", "5/files", 0, -1, 1.5, [5], { toString: () => "5" }]) {
+    assert.equal(await runJob({ type: "check", number }), "ack");
+  }
+  assert.deepEqual(github.requests, []);
 });
