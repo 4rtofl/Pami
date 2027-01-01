@@ -1,7 +1,7 @@
 // トークンを、発行する、作り直す、消す Worker（pami-cf-account）。
 //
 // この Worker の鍵は、どんな権限のトークンも作れる。次の決まりを、このコードで守る。
-// - 発行するのは、下の 3 種類だけ。権限と範囲は、ここで決める。呼び出す側は、選べない。
+// - 発行するのは、下の 2 種類だけ。権限と範囲は、ここで決める。呼び出す側は、選べない。
 // - 呼び出す側が渡すのは、トークンの名前だけ。main の定義から作った一覧に、その名前があることを確かめる。
 // - トークンを絞る先は、自分の鍵で読んだ一覧にあるものだけ。
 // - 消すのは、名前が「pami:」で始まるトークンだけ。
@@ -14,7 +14,6 @@ import { cloudflareApi, isApply, perform, readDefinitions } from "./cf-common.mj
 // 閲覧用のトークンの期限。
 export const VIEW_MS = 90 * 24 * 60 * 60 * 1000;
 const PERMISSIONS = {
-  deploy: () => "Individual Workers Editor",
   view: () => "Individual Workers Metadata Read-Only",
   r2: (token) => (token.access === "write" ? "Workers R2 Storage Bucket Item Write" : "Workers R2 Storage Bucket Item Read"),
 };

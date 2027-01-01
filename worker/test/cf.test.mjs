@@ -10,7 +10,7 @@ import { createCfWorkers, secretProblem } from "../src/cf-workers.mjs";
 import { createCf } from "../src/cf.mjs";
 import { CLOUDFLARE_CHECK_NAME, CLOUDFLARE_ISSUE_TITLE, CLOUDFLARE_NAME, createGateway } from "../src/gateway.mjs";
 import { REQUEST_MS } from "../src/register.mjs";
-import { ACCOUNT_ID, FakeCloudflareApi, TOKENS } from "./fake-cf-api.mjs";
+import { ACCOUNT_ID, BUILD_TOKEN, FakeCloudflareApi, TOKENS } from "./fake-cf-api.mjs";
 import { FakeGitHub, KEYS, REPO } from "./fake-github.mjs";
 import { guarded, keyFor } from "./keys.mjs";
 
@@ -323,35 +323,33 @@ test("消す: ホスト名を付け替えられなかったか、外せなかっ
 });
 
 test("消す: Workers Builds から外せなければ、Worker を消さない。次の反映で、外すところからやり直す", async () => {
-  const removed = { foo: { owners: ["alice"], repository: { id: 42, name: "4rtofl/foo" }, removed: { workers: ["foo"] } } };
-  // 接続を外すところで失敗する場合と、接続は外れて、登録を消すところで失敗する場合。
-  for (const [broken, connections] of [["DELETE /builds/workers", 1], ["DELETE /builds/tokens", 0]]) {
-    const context = setup(build());
-    await context.run();
-    const { api } = context;
-    context.merge(removed);
-    api.broken.add(broken);
-    assert.deepEqual(await context.run(), { delaySeconds: 300 });
-    assert.ok(api.workers.has("foo"));
-    assert.deepEqual([api.builds.size, api.buildTokens.length], [connections, 1]);
-    assert.ok(summary(context).includes("Worker foo を消す: 失敗した（Workers Builds から外せていないので、消さなかった）"));
-    assert.deepEqual((await context.workers.placed(context.storage)).builds, ["foo"]);
-    api.broken.clear();
-    assert.equal(await context.run(), "ack");
-    assert.deepEqual([api.workers.size, api.builds.size, api.buildTokens.length, api.tokens.length], [0, 0, 0, 0]);
-    assert.deepEqual((await context.workers.placed(context.storage)).builds, []);
-    assert.equal(context.last(CLOUDFLARE_NAME).conclusion, "success");
-  }
-});
-
-test("消す: ビルド用のトークンの登録が、もうなくても、Worker を消せる", async () => {
   const context = setup(build());
   await context.run();
-  context.api.buildTokens.length = 0;
+  const { api } = context;
+  context.merge({ foo: { owners: ["alice"], repository: { id: 42, name: "4rtofl/foo" }, removed: { workers: ["foo"] } } });
+  api.broken.add("DELETE /builds/workers");
+  assert.deepEqual(await context.run(), { delaySeconds: 300 });
+  assert.ok(api.workers.has("foo"));
+  assert.equal(api.builds.size, 1);
+  assert.ok(summary(context).includes("Worker foo を消す: 失敗した（Workers Builds から外せていないので、消さなかった）"));
+  assert.deepEqual((await context.workers.placed(context.storage)).builds, ["foo"]);
+  api.broken.clear();
+  assert.equal(await context.run(), "ack");
+  assert.deepEqual([api.workers.size, api.builds.size], [0, 0]);
+  assert.deepEqual((await context.workers.placed(context.storage)).builds, []);
+  assert.equal(context.last(CLOUDFLARE_NAME).conclusion, "success");
+  sharedIsKept(context);
+});
+
+test("消す: 接続が、もう外れていても、Worker を消せる", async () => {
+  const context = setup(build());
+  await context.run();
+  context.api.builds.clear();
   context.merge({ foo: { owners: ["alice"], removed: { workers: ["foo"] } } });
   await context.run();
   assert.equal(context.api.workers.size, 0);
   assert.equal(context.last(CLOUDFLARE_NAME).conclusion, "success");
+  sharedIsKept(context);
 });
 
 test("main が先に進んでいたら、書き込む側は何もしない", async () => {
@@ -580,63 +578,153 @@ test("トークンを消すのは、pami: で始まり、定義にないもの�
 });
 
 const build = (change = {}, repository = { id: 42, name: "4rtofl/foo" }) => ({
-  foo: { owners: ["alice"], repository, workers: { foo: { build: { config: "wrangler.jsonc", root: "/", token: 1, ...change } } } },
+  foo: { owners: ["alice"], repository, workers: { foo: { build: { config: "wrangler.jsonc", root: "/", ...change } } } },
 });
+// 共用の登録は、はじめのまま残り、登録とトークンを書く呼び出しは 1 つもない。
+function sharedIsKept({ api }) {
+  assert.deepEqual(api.buildTokens, new FakeCloudflareApi().buildTokens);
+  assert.deepEqual(api.writes.filter((line) => line.includes("/tokens")), []);
+}
 
-test("デプロイ: Worker 1つに絞ったトークンで、Workers Builds につなぐ", async () => {
+test("デプロイ: 共用のトークンの登録を名前で探して、Workers Builds につなぐ", async () => {
   const context = setup(build());
   await context.run();
   const { api } = context;
   const { tag } = api.workers.get("foo");
-  assert.equal(api.tokens[0].policies[0].permission_groups[0].id, "group:Individual Workers Editor");
-  assert.deepEqual(Object.keys(api.tokens[0].policies[0].resources), [`com.cloudflare.api.account.${ACCOUNT_ID}`]);
-  assert.equal(api.buildTokens[0].cloudflare_token_id, api.tokens[0].id);
   const connected = api.builds.get(tag);
   assert.deepEqual([connected.git_repository.repo_id, connected.git_repository.repo_name, connected.git_repository.branch], ["42", "foo", "main"]);
   assert.equal(connected.production_settings.deploy_command, "npx wrangler deploy --config wrangler.jsonc");
-  assert.equal(connected.production_settings.build_token_uuid, api.buildTokens[0].uuid);
+  assert.equal(connected.production_settings.build_token_uuid, "uuid-shared");
   assert.equal(connected.previews_enabled, false);
-  assert.equal(context.everything().includes("value-of-"), false);
+  // Worker ごとのトークンは、発行しない。頼まれても、断る。
+  assert.equal(api.tokens.length, 0);
+  await assert.rejects(context.account.issue(context.accountEnv, "pami:foo:deploy:foo"), /定義にない/);
+  // UUID は、公開される場所にも、保存領域にも書かない。
+  assert.equal(context.everything().includes("uuid-"), false);
+  const before = api.writes.length;
+  await context.run();
+  assert.equal(api.writes.length, before);
 
-  // 設定だけを変えるときは、トークンを作り直さない。
+  // 設定だけを変えるときは、つなぎ直さない。
   context.merge(build({ root: "/web" }));
   await context.run();
   assert.equal(api.builds.get(tag).production_settings.root_directory, "/web");
-  assert.equal(api.buildTokens.length, 1);
   // 本番以外のビルドを切っているあいだは、previews_base_config を送ると断られる。
   const updates = () => api.bodies.filter((item) => item.call === `PATCH /builds/workers/${tag}`).map((item) => item.body);
   assert.deepEqual(updates(), [{ previews_enabled: false, production_settings: { ...connected.production_settings, root_directory: "/web" } }]);
 
-  // 世代番号を増やすと、トークンと登録を作り直す。
-  const old = api.buildTokens[0].uuid;
-  context.merge(build({ root: "/web", token: 2 }));
-  await context.run();
-  assert.equal(api.tokens.length, 1);
-  assert.equal(api.buildTokens.length, 1);
-  assert.notEqual(api.buildTokens[0].uuid, old);
-  assert.equal(api.builds.get(tag).production_settings.build_token_uuid, api.buildTokens[0].uuid);
-  assert.deepEqual(updates().map((body) => Object.keys(body).sort()), Array(2).fill(["previews_enabled", "production_settings"]));
-
   // リポジトリを変えると、つなぎ直す。
-  context.merge(build({ root: "/web", token: 2 }, { id: 43, name: "4rtofl/foo2" }));
+  context.merge(build({ root: "/web" }, { id: 43, name: "4rtofl/foo2" }));
   await context.run();
   assert.equal(api.builds.get(tag).git_repository.repo_id, "43");
 
-  // build を消すと、接続と登録とトークンを外す。
+  // build を消すと、接続だけを外す。
   context.merge(worker());
   await context.run();
-  assert.deepEqual([api.builds.size, api.buildTokens.length, api.tokens.length], [0, 0, 0]);
+  assert.equal(api.builds.size, 0);
+  assert.ok(api.workers.has("foo"));
   assert.equal(context.last(CLOUDFLARE_NAME).conclusion, "success");
+  sharedIsKept(context);
 });
 
-test("デプロイ: つなげなければ、使わない登録を残さずに、やり直す", async () => {
+test("デプロイ: account.json の登録の名前を変えると、次の反映で、つないである設定を直す", async () => {
+  const context = setup(build());
+  await context.run();
+  const { api } = context;
+  const { tag } = api.workers.get("foo");
+  context.merge(build(), { account: { build_token: "new" } });
+  // 新しい登録がまだなければ、前の設定のまま、失敗として知らせる。
+  assert.deepEqual(await context.run(), { delaySeconds: 300 });
+  assert.ok(summary(context).includes("ビルドに使うトークンの登録「new」が、ない"));
+  assert.equal(api.builds.get(tag).production_settings.build_token_uuid, "uuid-shared");
+  api.buildTokens.push({ build_token_name: "new", build_token_uuid: "uuid-new" });
+  await context.run();
+  assert.equal(api.builds.get(tag).production_settings.build_token_uuid, "uuid-new");
+  assert.ok(summary(context).includes("Worker foo のビルドの設定を直す（済み）"));
+  assert.equal(api.writes.filter((line) => line.includes("POST /builds/workers")).length, 1);
+  assert.equal(api.buildTokens.length, 3);
+});
+
+test("デプロイ: 登録が、ないか、2つ以上あれば、つながずに、失敗として知らせる", async () => {
+  const shared = { build_token_name: BUILD_TOKEN, build_token_uuid: "uuid-shared" };
+  for (const [tokens, reason] of [[[], "ない"], [[shared, { ...shared, build_token_uuid: "uuid-twin" }], "2つ以上ある"], [[{ build_token_name: BUILD_TOKEN }], "読めなかった"]]) {
+    const context = setup(build());
+    context.api.buildTokens = tokens;
+    assert.equal(await context.run("apply", 3), "ack");
+    assert.equal(context.api.builds.size, 0);
+    assert.equal(context.last(CLOUDFLARE_NAME).conclusion, "failure");
+    assert.ok(summary(context).includes(`ビルドに使うトークンの登録「${BUILD_TOKEN}」`) && summary(context).includes(reason), reason);
+    assert.equal(context.github.issues.length, 1);
+    assert.equal(context.everything().includes("uuid-"), false);
+  }
+});
+
+test("デプロイ: 登録の一覧は、次のページまで読む", async () => {
+  const context = setup(build());
+  context.api.buildTokens.unshift(...Array.from({ length: 60 }, (_, i) => ({ build_token_name: `other-${i}`, build_token_uuid: `uuid-${i}` })));
+  await context.run();
+  assert.equal([...context.api.builds.values()][0].production_settings.build_token_uuid, "uuid-shared");
+});
+
+test("デプロイ: つなげなければ、共用の登録を残したまま、やり直す", async () => {
   const context = setup(build());
   context.api.broken.add("POST /builds/workers");
   assert.deepEqual(await context.run(), { delaySeconds: 300 });
-  assert.equal(context.api.buildTokens.length, 0);
+  assert.equal(context.api.builds.size, 0);
+  sharedIsKept(context);
   context.api.broken.clear();
   await context.run();
-  assert.deepEqual([context.api.builds.size, context.api.buildTokens.length, context.api.tokens.length], [1, 1, 1]);
+  assert.equal(context.api.builds.size, 1);
+  sharedIsKept(context);
+});
+
+test("デプロイ: 失敗と返ったのに、つながっていても、つなぎ直せる。build を消せば、外せる", async () => {
+  for (const next of [build(), worker()]) {
+    const context = setup(build());
+    const { api } = context;
+    const route = api.route.bind(api);
+    api.route = async (method, path, ...rest) => {
+      const response = await route(method, path, ...rest);
+      return method === "POST" && path === "/builds/workers" ? new Response("", { status: 502 }) : response;
+    };
+    assert.deepEqual(await context.run(), { delaySeconds: 300 });
+    assert.equal(api.builds.size, 1);
+    api.route = route;
+    context.merge(next);
+    await context.run();
+    assert.equal(context.last(CLOUDFLARE_NAME).conclusion, "success");
+    assert.equal(api.builds.size, next.foo.workers.foo.build ? 1 : 0);
+  }
+});
+
+test("デプロイ: リポジトリを変える途中で失敗したあと、元に戻しても、つなぎ直す", async () => {
+  const context = setup(build());
+  await context.run();
+  context.merge(build({}, { id: 43, name: "4rtofl/foo2" }));
+  context.api.broken.add("POST /builds/workers");
+  await context.run();
+  assert.equal(context.api.builds.size, 0);
+  context.api.broken.clear();
+  context.merge(build());
+  await context.run();
+  assert.equal([...context.api.builds.values()][0].git_repository.repo_id, "42");
+});
+
+test("デプロイ: 外で消された Worker を作り直したあと、つなぎ直す", async () => {
+  const context = setup(build());
+  await context.run();
+  const { api } = context;
+  const old = api.workers.get("foo").tag;
+  api.workers.delete("foo");
+  api.builds.delete(old);
+  await context.run();
+  const { tag } = api.workers.get("foo");
+  assert.notEqual(tag, old);
+  assert.deepEqual([...api.builds.keys()], [tag]);
+  assert.equal(api.builds.get(tag).production_settings.build_token_uuid, "uuid-shared");
+  assert.deepEqual((await context.workers.placed(context.storage)).builds, ["foo"]);
+  assert.equal(context.last(CLOUDFLARE_NAME).conclusion, "success");
+  sharedIsKept(context);
 });
 
 test("デプロイ: build が定義になければ、前からある接続には触らない", async () => {

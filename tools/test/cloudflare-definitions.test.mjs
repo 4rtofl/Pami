@@ -15,7 +15,7 @@ const FULL = {
   repository: { id: 123456789, name: "4rtofl/foo" },
   tokens: { files: { access: "write", bucket: "foo-files", generation: 1, secret: "R2_TOKEN", worker: "foo" } },
   vectorize: { "foo-index": { dimensions: 768, metric: "cosine" } },
-  workers: { foo: { build: { config: "wrangler.jsonc", root: "/", token: 1 }, secrets: { DISCORD_BOT_TOKEN: 1 }, view: { alice: 1 } } },
+  workers: { foo: { build: { config: "wrangler.jsonc", root: "/" }, secrets: { DISCORD_BOT_TOKEN: 1 }, view: { alice: 1 } } },
 };
 const BAR = { owners: "all" };
 
@@ -68,12 +68,13 @@ test("決まっていない項目と、使えない名前", () => {
 
 test("ビルド: リポジトリが要る。コマンドに入る値は、使える文字を絞る", () => {
   fails({ repository: undefined }, /repository が要る/);
-  const build = (change) => ({ workers: { foo: { build: { config: "wrangler.jsonc", root: "/", token: 1, ...change } } }, tokens: {} });
+  const build = (change) => ({ workers: { foo: { build: { config: "wrangler.jsonc", root: "/", ...change } } }, tokens: {} });
   for (const config of ["a.jsonc; rm -rf /", "$(id).jsonc", "../wrangler.jsonc", "-x.jsonc", "/wrangler.jsonc", "a b.jsonc", "wrangler.txt", 1]) {
     fails(build({ config }), /config/);
   }
   for (const root of ["worker", "/../x", "/a;b", "//", "/a/", 1]) fails(build({ root }), /root/);
-  fails(build({ token: 0 }), /世代番号/);
+  // Worker ごとのトークンは、作らない。
+  fails(build({ token: 1 }), /build/);
   assert.deepEqual(load({ foo: { ...FULL, ...build({ config: "a/wrangler.toml", root: "/apps/web.site" }) }, bar: BAR }).errors, []);
 });
 
@@ -130,10 +131,17 @@ test("アカウントの決まり", () => {
   assert.match(error({ known_tokens: ["pami:x"] }), /known_tokens/);
   assert.match(error({ limits: { d1: 1 } }), /limits/);
   assert.match(error({ max_deletions: -1 }), /max_deletions/);
+  for (const name of ["", " ", 1, null]) assert.match(error({ build_token: name }), /build_token/);
   assert.match(error({ protected: ["nobody"] }), /がない/);
   assert.match(error({ project_limits: { nobody: {} } }), /がない/);
   assert.match(error({ project_limits: { foo: { pages: 1 } } }), /決まっていない/);
   assert.match(error({ zones: ["*.org"] }), /zones/);
+});
+
+test("build_token: build を書いた Worker があるときだけ、要る", () => {
+  const without = { account: { build_token: undefined } };
+  assert.deepEqual(load({ foo: BAR }, without).errors, []);
+  assert.match(load({ foo: FULL, bar: BAR }, without).errors.join(" / "), /build_token が要る/);
 });
 
 test("ホスト名とルート", () => {

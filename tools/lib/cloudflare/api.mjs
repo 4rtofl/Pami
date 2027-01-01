@@ -292,17 +292,10 @@ export class CloudflareApi {
 
   // ---- Workers Builds（管理者のトークンで呼ぶ） ----
 
-  async createBuildToken({ name, value, tokenId }) {
-    const result = await this.account("ビルド用のトークンの登録", "POST", "/builds/tokens", {
-      build_token_name: name,
-      build_token_secret: value,
-      cloudflare_token_id: tokenId,
-    });
-    return result.build_token_uuid;
-  }
-
-  deleteBuildToken(uuid) {
-    return this.account("ビルド用のトークンの登録の削除", "DELETE", `/builds/tokens/${encode(uuid)}`);
+  // 登録してあるビルド用のトークンの、名前と UUID。登録を、作ることも、消すこともしない。ほかの Worker も使っているためである。
+  async buildTokens() {
+    const items = await this.accountPages("ビルド用のトークンの登録の一覧の取得", "/builds/tokens");
+    return items.map((item) => ({ name: item.build_token_name, uuid: item.build_token_uuid }));
   }
 
   connectBuild(body) {
