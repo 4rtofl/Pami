@@ -1,6 +1,6 @@
 // Pull Request のレベルの判定。
 // 使うのは、変更されたファイルのパス、申請者の GitHub のアカウントの ID、メンバーの一覧と、
-// 持ち主をファイルの中に書くファイルの、決まった欄（owners と removed）だけ。
+// 持ち主をファイルの中に書くファイルの、決まった欄（owners、removed、repository と、Worker の build）だけ。
 // 決まりは docs/approval.md にある。
 
 import { parseCanonical } from "./canonical.mjs";
@@ -58,7 +58,21 @@ function ownersOf(text) {
   const isNames = (list) => Array.isArray(list) && list.every((name) => typeof name === "string");
   if (owners !== "all" && (!isNames(owners) || owners.length === 0)) return null;
   if (!isPlainObject(removed) || !Object.values(removed).every(isNames)) return null;
-  return { owners, removed };
+
+  // Workers Builds につなぐ先のリポジトリと、つなぐ Worker の名前。
+  const { repository = null, workers = {} } = value;
+  if (repository !== null && !isPlainObject(repository)) return null;
+  if (!isPlainObject(workers) || !Object.values(workers).every(isPlainObject)) return null;
+  const builds = Object.keys(workers).filter((name) => workers[name].build !== undefined);
+  return { owners, removed, repository: repository === null ? null : JSON.stringify([repository.id, repository.name]), builds };
+}
+
+// Workers Builds につなぐ変更かどうか。リポジトリを足すか変える変更と、Worker に build を足す変更が当たる。
+// ビルドに使う共用のトークンは、Worker 1つに絞れない。つないだリポジトリの main に push できる人は、
+// ほかの Worker も上書きできる。どのリポジトリをつなぐかは、持ち主だけでは決めさせない。
+function connectsBuild(before, after) {
+  if (after.repository !== null && after.repository !== (before?.repository ?? null)) return true;
+  return after.builds.some((name) => !(before?.builds ?? []).includes(name));
 }
 
 // 持ち主をファイルの中に書くファイルの、レベルと、承認が要る持ち主を返す。
@@ -68,6 +82,7 @@ function levelByOwners(path, applicantName, memberNames, { main, head }) {
   const texts = [main, head].filter((files) => files?.has(path)).map((files) => files.get(path));
   const found = texts.map(ownersOf);
   if (found.length === 0 || found.includes(null)) return strict;
+  if (head?.has(path) && connectsBuild(main?.has(path) ? found[0] : null, found.at(-1))) return strict;
 
   const everyone = found.filter((item) => item.owners === "all").length;
   if (everyone > 0) {

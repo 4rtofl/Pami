@@ -2,7 +2,7 @@
 
 4rtofl で使っている GitHub・Discord・Cloudflare・AWS・エックスサーバーの権限を、このリポジトリで管理します。
 
-> 現在は構築中です。メールのアドレスの反映と、承認の判定が動いています。
+> 現在は構築中です。メールのアドレスの反映と、承認の判定が動いています。承認は、必須にしています。
 
 ## 基本の考え方
 
@@ -42,7 +42,7 @@
 - 1つの Pull Request に複数の操作を入れると、いちばん高いレベルとして扱います。レベル1の操作が入っていれば、そのメンバー本人の承認も要ります。
 - 承認のあとに新しい変更を push すると、承認はやり直しになります。
 
-> 現在は構築中なので、承認を必須にしていません。チェックの結果「Pami の検査」が成功していれば、申請者がそのままマージできます。承認がそろっているかどうかは、チェックの結果「Pami の承認」に表示されます。承認を必須にするのは、Cloudflare、Discord、GitHub の構築が終わってからです。
+> 承認は、必須にしています。チェックの結果「Pami の検査」と「Pami の承認」の両方が成功しないと、マージできません。レベル0の変更は、承認なしで「Pami の承認」が成功します。
 
 ## 仕組み
 
@@ -147,7 +147,7 @@ Pull Request の説明、Issue、チェックの結果も公開されます。�
 
 `main` の保護ルールは、2つ置いています。GitHub に読み込んであるのは、1つ目です。
 
-- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。条件にするチェックは、PamiApp が付けたものに限ります。構築中の今は、受付の Worker の設定（`APPROVAL_MODE`）を、構築や保守のあいだ承認を必須にしないモードの `maintain` にしています。承認が足りないとき、「Pami の承認」は失敗にならないので、マージは止まりません。承認を必須にするときは、設定を `enforce` に変えます。変える前に、ビルドに使う共用のトークンを、必ず見直します（[Cloudflare の管理](docs/cloudflare.md)の「制約とリスク」）。
+- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。条件にするチェックは、PamiApp が付けたものに限ります。受付の Worker の設定（`APPROVAL_MODE`）は `enforce` で、承認が足りないと「Pami の承認」が失敗になり、マージできません。
 - [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json): すべての Pull Request に1人の承認を求めます。受付の Worker が止まったときに、1つ目の代わりに使います。
 
 Settings → Rules → Rulesets → New ruleset → Import a ruleset で読み込めます。

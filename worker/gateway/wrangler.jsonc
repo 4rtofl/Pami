@@ -24,9 +24,8 @@
     "GITHUB_REPOSITORY": "4rtofl/Pami",
     // 承認が足りないときの扱い。"maintain" は、構築や保守のあいだ、承認を必須にしないモードで、
     // 足りない承認を表示するだけにする。"enforce" は、チェックを失敗にする。
-    // 構築中の今は "maintain" にしておく。承認を必須にするときは "enforce" に変える。
-    // 変える前に、ビルドに使う共用のトークンを、必ず見直す（docs/cloudflare.md の「制約とリスク」）。
-    "APPROVAL_MODE": "maintain"
+    // 今は "enforce" で、承認を必須にしている。このファイルを変える Pull Request は、レベル3である。
+    "APPROVAL_MODE": "enforce"
   },
   "queues": {
     "producers": [
