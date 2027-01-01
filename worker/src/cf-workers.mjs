@@ -4,6 +4,7 @@
 // - 外からの接続は受けない。反映の進行役（pami-cf）と、PamiBot からだけ呼ばれる。
 // - 何をするかは、main の定義と、Cloudflare の今の状態を、自分で読んで決める。
 // - トークンは、pami-cf-account に名前だけを渡して、発行してもらう。
+// - ビルドには、共用のトークンの登録を使う。登録は、名前で探すだけで、作ることも、消すこともしない。
 // - シークレットの値とトークンの値は、保存しない。ログにも、結果にも書かない。
 
 import { CloudflareApi } from "../../tools/lib/cloudflare/api.mjs";
@@ -122,50 +123,42 @@ export function createCfWorkers(deps = {}) {
     memory.pending[newId()] = { ...request, at: now() };
   }
 
-  async function connectBuild(env, memory, action, tag) {
-    const { worker, name, settings, generation } = action;
+  // ビルドに使うトークンの登録を、名前で 1 つだけ探す。1 つに決められなければ、つながない。
+  async function buildTokenUuid(builds, name) {
+    const found = (await builds.buildTokens()).filter((item) => item.name === name);
+    if (found.length !== 1) throw new Error(`ビルドに使うトークンの登録「${name}」が、${found.length === 0 ? "ない" : "2つ以上ある"}`);
+    if (typeof found[0].uuid !== "string") throw new Error(`ビルドに使うトークンの登録「${name}」を読めなかった`);
+    return found[0].uuid;
+  }
+
+  async function connectBuild(env, memory, { worker, settings }, tag) {
     const builds = makeBuilds(env);
     const placed = memory.placed.builds[worker];
-    let tokenUuid = placed?.tokenUuid;
-    let leftover = false;
-    if (action.issue) {
-      const token = await env.ACCOUNT.issue(name, keyTo(env, "pami-cf-account"));
-      leftover = token.leftover;
-      tokenUuid = await builds.createBuildToken({ name, value: token.value, tokenId: token.id });
-      if (typeof tokenUuid !== "string") throw new Error("ビルド用のトークンの登録を確かめられなかった");
+    const production = buildSettings(settings, await buildTokenUuid(builds, settings.token));
+    if (placed && placed.tag === tag && JSON.stringify(placed.settings?.repository) === JSON.stringify(settings.repository)) {
+      // プレビューを切っているあいだは、previews_base_config を送ると断られる。
+      await builds.updateBuild(tag, { previews_enabled: false, production_settings: production });
+    } else {
+      // 前からある接続は、置き換える。つなぐリポジトリは、あとから変えられないため。
+      if (await builds.buildExists(tag)) await builds.disconnectBuild(tag);
+      // 失敗しても、つながっていることがある。次の反映でつなぎ直すか、外せるように、先に覚えておく。
+      memory.placed.builds[worker] = { settings: null, tag };
+      await builds.connectBuild({
+        git_repository: {
+          branch: "main",
+          provider_account_id: ORG_ID,
+          provider_account_name: ORG,
+          provider_type: "github",
+          repo_id: String(settings.repository.id),
+          repo_name: settings.repository.name.slice(ORG.length + 1),
+        },
+        previews_base_config: { ...production, deploy_command: "npx wrangler preview" },
+        previews_enabled: false,
+        production_settings: production,
+        script_tag: tag,
+      });
     }
-    try {
-      const production = buildSettings(settings, tokenUuid);
-      if (placed && placed.tag === tag && JSON.stringify(placed.settings.repository) === JSON.stringify(settings.repository)) {
-        // プレビューを切っているあいだは、previews_base_config を送ると断られる。
-        await builds.updateBuild(tag, { previews_enabled: false, production_settings: production });
-      } else {
-        // 前からある接続は、置き換える。つなぐリポジトリは、あとから変えられないため。
-        if (await builds.buildExists(tag)) await builds.disconnectBuild(tag);
-        await builds.connectBuild({
-          git_repository: {
-            branch: "main",
-            provider_account_id: ORG_ID,
-            provider_account_name: ORG,
-            provider_type: "github",
-            repo_id: String(settings.repository.id),
-            repo_name: settings.repository.name.slice(ORG.length + 1),
-          },
-          previews_base_config: { ...production, deploy_command: "npx wrangler preview" },
-          previews_enabled: false,
-          production_settings: production,
-          script_tag: tag,
-        });
-      }
-    } catch (error) {
-      // 使われない登録を残さない。
-      if (action.issue) await builds.deleteBuildToken(tokenUuid).catch((failure) => console.error(`build: ${failure.message}`));
-      throw error;
-    }
-    memory.placed.builds[worker] = { settings, tag, tokenUuid };
-    if (!leftover) memory.tokens[name] = generation;
-    if (action.issue && placed?.tokenUuid) await builds.deleteBuildToken(placed.tokenUuid);
-    if (leftover) throw new Error("つないだが、古いトークンを消せなかった");
+    memory.placed.builds[worker] = { settings, tag };
   }
 
   async function reflect(storage, env, sha) {
@@ -286,13 +279,9 @@ export function createCfWorkers(deps = {}) {
     const work = async (action) => {
       if (action.op === "disconnect") {
         const builds = makeBuilds(env);
-        const { tag, tokenUuid } = action.placed;
-        // 前の試みで、接続だけが外れていることがある。
+        const { tag } = action.placed;
+        // 前の試みか、ほかの人の操作で、もう外れていることがある。ビルドに使うトークンの登録は、共用なので、消さない。
         if (await builds.buildExists(tag)) await builds.disconnectBuild(tag);
-        // 登録がもうなければ、消せたものとして扱う。そうしないと、Worker をいつまでも消せない。
-        await builds.deleteBuildToken(tokenUuid).catch((error) => {
-          if (error.status !== 404) throw error;
-        });
         delete memory.placed.builds[action.worker];
       } else if (action.op === "delete-secret") {
         await api.deleteSecret(action.worker, action.secret);
@@ -304,7 +293,7 @@ export function createCfWorkers(deps = {}) {
         else await api.deleteRoute(action.item);
         delete memory.placed[action.field][action.name];
       } else if (action.op === "delete") {
-        // 消すと、覚えたことも忘れる。外せていないまま消すと、ビルド用のトークンの登録を、二度と消せない。
+        // 消すと、覚えたことも忘れる。外せていないまま消すと、残った接続を、あとから外せない。
         if (memory.placed.builds[action.worker]) throw new Error("Workers Builds から外せていないので、消さなかった");
         // 消す呼び出しは、付いているホスト名も一緒に消す。直前に、残っていないことをもう一度確かめる。
         const [domains, routes] = await Promise.all([api.domains(), api.routes(zones)]);

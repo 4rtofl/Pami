@@ -124,9 +124,19 @@ test("世代番号: 変えられるのは、main の持ち主だけ。全員の�
   // 消すのは、承認があれば、ほかのメンバーもできる。
   assert.deepEqual(level(secret(["bob"], 1), secret(["bob"])), [1, ["bob"]]);
 
-  const build = (token) => own(["bob"], { repository: { id: 1, name: "4rtofl/foo" }, workers: { foo: { build: { config: "wrangler.jsonc", root: "/", token } } } });
-  assert.match(error(build(1), build(2)), /持ち主しか/);
-  assert.equal(check(build(1), build(2), { by: "bob" }).ok, true);
+});
+
+test("ビルド: つなげるのは、main の持ち主だけ。レベルは、持ち主で決まる", () => {
+  const build = (owners, value) => own(owners, { repository: { id: 1, name: "4rtofl/foo" }, workers: { foo: value ? { build: value } : {} } });
+  const value = { config: "wrangler.jsonc", root: "/" };
+  assert.match(error(build(["bob"]), build(["bob"], value)), /持ち主しか/);
+  assert.equal(check(build(["bob"]), build(["bob"], value), { by: "bob" }).ok, true);
+  assert.deepEqual(level(build(["alice"]), build(["alice"], value)), [0, []]);
+  const lines = check(build(["alice"]), build(["alice"], value)).lines.join("\n");
+  assert.ok(lines.includes("Worker foo を Workers Builds につなぐ"));
+  // 設定を変えるのと、外すのは、承認があれば、ほかのメンバーもできる。
+  assert.deepEqual(level(build(["bob"], value), build(["bob"], { ...value, root: "/web" })), [1, ["bob"]]);
+  assert.deepEqual(level(build(["bob"], value), build(["bob"])), [1, ["bob"]]);
 });
 
 const view = (owners, names) => own(owners, { workers: { foo: { view: names } } });

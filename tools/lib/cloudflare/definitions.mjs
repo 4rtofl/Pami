@@ -119,7 +119,7 @@ function checkWorker(value, path, members, errors) {
   if (!checkKeys(value, [], path, errors, ["build", "secrets", "view"])) return false;
   let ok = true;
   if (value.build !== undefined) {
-    if (!checkKeys(value.build, ["config", "root", "token"], `${path}.build`, errors)) {
+    if (!checkKeys(value.build, ["config", "root"], `${path}.build`, errors)) {
       ok = false;
     } else {
       if (typeof value.build.root !== "string" || !BUILD_ROOT.test(value.build.root)) {
@@ -130,7 +130,6 @@ function checkWorker(value, path, members, errors) {
         errors.push(`${path}.build: config は、root から見た wrangler の設定ファイルの場所でなければならない`);
         ok = false;
       }
-      ok = checkGeneration(errors)(value.build.token, `${path}.build.token`) && ok;
     }
   }
   if (value.secrets !== undefined) {
@@ -291,9 +290,13 @@ function checkHostnames(value, errors) {
 
 function checkAccount(value, errors) {
   const keys = ["known_tokens", "limits", "max_deletions", "project_limits", "protected", "zones"];
-  if (!checkKeys(value, keys, ACCOUNT_PATH, errors)) return null;
+  if (!checkKeys(value, keys, ACCOUNT_PATH, errors, ["build_token"])) return null;
   const isKnown = (name) => name !== "" && !name.startsWith(TOKEN_PREFIX);
   let ok = checkSorted(value.known_tokens, `${ACCOUNT_PATH} の known_tokens`, errors, isKnown, `空にしない。「${TOKEN_PREFIX}」で始めない`);
+  if (value.build_token !== undefined && (typeof value.build_token !== "string" || value.build_token.trim() === "")) {
+    errors.push(`${ACCOUNT_PATH}: build_token が、空でない文字列ではない`);
+    ok = false;
+  }
   const checkCounts = (counts, at) => {
     if (Object.values(counts).every(isCount)) return true;
     errors.push(`${at}: 数が 0 以上の整数ではない`);
@@ -383,6 +386,9 @@ export function loadCloudflare(files, { members, mailSubdomains }, errors) {
         );
       if (writes) errors.push(`${path}: 守るプロジェクトには、build、view、tokens と、1 より大きい世代番号を書けない`);
       continue;
+    }
+    if (account.build_token === undefined && Object.values(project.workers).some((worker) => worker.build)) {
+      errors.push(`${path}: build を書くには、${ACCOUNT_PATH} の build_token が要る`);
     }
     if (name.startsWith(RESERVED_PREFIX)) {
       errors.push(`${path}: 「${RESERVED_PREFIX}」で始まる名前は、このリポジトリの Worker のために取ってある`);

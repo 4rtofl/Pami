@@ -272,7 +272,7 @@ GitHub App に渡す権限は、リポジトリの中身と Pull Request を読�
 
 今は構築中なので、承認を必須にしていない。受付の Worker の設定（`APPROVAL_MODE`）は `maintain` にしてある。`maintain` は、構築や保守のあいだ、承認を必須にしないモードである。承認が足りないときも、チェックを「失敗」にせず、足りない承認を表示するだけにしている。定義ファイルの検査は、今も必須である。`main` には、保護ルール（[.github/rulesets/protect-main-levels.json](../.github/rulesets/protect-main-levels.json)）を読み込んである。マージの条件にするチェックは、この GitHub App が付けたものに限っている。保護ルールは、Org のプラン（無料）でも使えた。
 
-承認を必須にするのは、Cloudflare、Discord、GitHub の構築が終わってからである。そのときは、設定を `enforce` に変える。承認が足りないときに、チェックが「失敗」になり、マージできなくなる。保護ルールは、変えなくてよい。一度 `enforce` にして、承認が足りない Pull Request のマージが止まることは確かめた。
+承認を必須にするのは、Cloudflare、Discord、GitHub の構築が終わってからである。そのときは、設定を `enforce` に変える。変える前に、プロダクトの Worker を共用のトークンでビルドしてよいかを、必ず見直す（[Cloudflare の管理](cloudflare.md)の「制約とリスク」）。`enforce` にすると、承認が足りないときに、チェックが「失敗」になり、マージできなくなる。保護ルールは、変えなくてよい。一度 `enforce` にして、承認が足りない Pull Request のマージが止まることは確かめた。
 
 ## 制約とリスク
 

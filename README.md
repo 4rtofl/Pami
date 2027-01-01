@@ -147,7 +147,7 @@ Pull Request の説明、Issue、チェックの結果も公開されます。�
 
 `main` の保護ルールは、2つ置いています。GitHub に読み込んであるのは、1つ目です。
 
-- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。条件にするチェックは、PamiApp が付けたものに限ります。構築中の今は、受付の Worker の設定（`APPROVAL_MODE`）を、構築や保守のあいだ承認を必須にしないモードの `maintain` にしています。承認が足りないとき、「Pami の承認」は失敗にならないので、マージは止まりません。承認を必須にするときは、設定を `enforce` に変えます。
+- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。条件にするチェックは、PamiApp が付けたものに限ります。構築中の今は、受付の Worker の設定（`APPROVAL_MODE`）を、構築や保守のあいだ承認を必須にしないモードの `maintain` にしています。承認が足りないとき、「Pami の承認」は失敗にならないので、マージは止まりません。承認を必須にするときは、設定を `enforce` に変えます。変える前に、ビルドに使う共用のトークンを、必ず見直します（[Cloudflare の管理](docs/cloudflare.md)の「制約とリスク」）。
 - [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json): すべての Pull Request に1人の承認を求めます。受付の Worker が止まったときに、1つ目の代わりに使います。
 
 Settings → Rules → Rulesets → New ruleset → Import a ruleset で読み込めます。

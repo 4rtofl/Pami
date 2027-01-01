@@ -112,9 +112,9 @@ export function diffCloudflare(before, after, { main = before, applicant, member
       const gone = !Object.hasOwn(is?.workers ?? {}, worker);
       const b = is?.workers[worker] ?? { build: null, secrets: {}, view: {} };
 
-      if (generation(`Worker ${worker} のデプロイ用のトークン`, a.build?.token, b.build?.token)) {
-        push(a.build ? `Worker ${worker} のデプロイ用のトークンの作り直し` : `Worker ${worker} を Workers Builds につなぐ`);
-        ownerOnly("デプロイ用のトークンの世代番号の変更");
+      if (!a.build && b.build) {
+        push(`Worker ${worker} を Workers Builds につなぐ`);
+        ownerOnly("Workers Builds につなぐ変更");
       }
       if (a.build && !b.build && !gone) push(`Worker ${worker} を Workers Builds から外す`);
       if (a.build && b.build && (a.build.root !== b.build.root || a.build.config !== b.build.config)) {

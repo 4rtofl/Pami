@@ -30,6 +30,7 @@ export const LEVELS = {
 };
 
 export const ACCOUNT = {
+  build_token: "shared-build-token",
   known_tokens: ["admin-token"],
   limits: { d1: 3, kv: 3, queues: 5, r2: 3, vectorize: 2, workers: 5 },
   max_deletions: 3,

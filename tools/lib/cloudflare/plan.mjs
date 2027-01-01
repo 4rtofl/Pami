@@ -31,9 +31,6 @@ export function desiredTokens(cloudflare) {
   const tokens = new Map();
   for (const [project, value] of managed(cloudflare)) {
     for (const [worker, item] of Object.entries(value.workers)) {
-      if (item.build) {
-        tokens.set(`${TOKEN_PREFIX}${project}:deploy:${worker}`, { kind: "deploy", project, worker, generation: item.build.token });
-      }
       for (const [member, generation] of Object.entries(item.view)) {
         tokens.set(`${TOKEN_PREFIX}${project}:view:${worker}:${member}`, { kind: "view", project, worker, member, generation });
       }
@@ -145,13 +142,12 @@ export function planWorkers(cloudflare, state, memory) {
     const present = workers.get(worker)?.secrets ?? [];
 
     if (build) {
-      const name = `${TOKEN_PREFIX}${project}:deploy:${worker}`;
-      const settings = { config: build.config, repository: value.repository, root: build.root };
+      // token は、account.json に書いた、登録の名前。変わったら、つないである設定も直す。
+      const settings = { config: build.config, repository: value.repository, root: build.root, token: cloudflare.account.build_token };
       const placed = done(memory.placed.builds, worker);
-      const issue = !placed || memory.tokens[name] !== build.token;
-      if (issue || JSON.stringify(placed.settings) !== JSON.stringify(settings)) {
-        const text = !placed ? `Worker ${worker} を ${value.repository.name} につなぐ` : issue ? `Worker ${worker} のデプロイ用のトークンを作り直す` : `Worker ${worker} のビルドの設定を直す`;
-        actions.push({ op: "build", worker, name, issue, generation: build.token, settings, text });
+      if (JSON.stringify(placed?.settings) !== JSON.stringify(settings)) {
+        const text = placed?.settings ? `Worker ${worker} のビルドの設定を直す` : `Worker ${worker} を ${value.repository.name} につなぐ`;
+        actions.push({ op: "build", worker, settings, text });
       }
     }
     for (const [name, token] of tokens) {

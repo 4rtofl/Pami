@@ -3,6 +3,8 @@
 
 export const ACCOUNT_ID = "acc-id-for-test";
 export const TOKENS = { read: "cf-token", data: "data-token", workers: "workers-token", builds: "builds-token", account: "account-token" };
+// 共用の、ビルドに使うトークンの登録の名前。
+export const BUILD_TOKEN = "shared-build-token";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const ok = (result, extra = {}) => json({ success: true, errors: [], messages: [], result, ...extra });
@@ -21,7 +23,10 @@ export class FakeCloudflareApi {
     this.domains = [];
     this.routes = [];
     this.tokens = [];
-    this.buildTokens = [];
+    this.buildTokens = [
+      { build_token_name: "other", build_token_uuid: "uuid-other" },
+      { build_token_name: BUILD_TOKEN, build_token_uuid: "uuid-shared" },
+    ];
     this.builds = new Map(); // タグ → 設定
     this.zones = ["4rtofl.org", "gasho.app"].map((name) => ({ id: `zone-${name}`, name }));
     this.fullBuckets = new Set();
@@ -50,6 +55,7 @@ export class FakeCloudflareApi {
       const [brokenMethod, part] = item.split(" ");
       if (method === brokenMethod && path.includes(part)) return bad(500);
     }
+    if (path.startsWith("/builds/") && role !== "builds") return bad(403);
     if (method !== "GET") {
       const allowed = {
         read: false,
@@ -134,12 +140,8 @@ export class FakeCloudflareApi {
     }
     if ((match = path.match(/^\/tokens\/(.+)$/)) && method === "DELETE") return remove(this.tokens, "id", match[1]);
 
-    if (path === "/builds/tokens" && method === "POST") {
-      const uuid = this.id("uuid");
-      this.buildTokens.push({ uuid, ...body });
-      return ok({ build_token_uuid: uuid });
-    }
-    if ((match = path.match(/^\/builds\/tokens\/(.+)$/)) && method === "DELETE") return remove(this.buildTokens, "uuid", match[1]);
+    // 登録を作る経路と消す経路は、持たない。呼ばれたら、失敗する。
+    if (path === "/builds/tokens" && method === "GET") return page(this.buildTokens);
     if (path === "/builds/workers" && method === "POST") {
       if (this.builds.has(body.script_tag)) return bad(409);
       this.builds.set(body.script_tag, body);
