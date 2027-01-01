@@ -1,5 +1,7 @@
 {
-  "owners": "all",
+  "owners": [
+    "4rna-y"
+  ],
   "workers": {
     "norikae-mcp": {
       "secrets": {

@@ -2,7 +2,9 @@
   "d1": [
     "lms-mcp"
   ],
-  "owners": "all",
+  "owners": [
+    "4rna-y"
+  ],
   "workers": {
     "lms-mcp": {
       "secrets": {
