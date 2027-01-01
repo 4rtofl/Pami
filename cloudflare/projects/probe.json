@@ -1,0 +1,15 @@
+{
+  "owners": [
+    "4rna-y"
+  ],
+  "workers": {
+    "probe": {
+      "secrets": {
+        "PROBE_SECRET": 1
+      },
+      "view": {
+        "4rna-y": 1
+      }
+    }
+  }
+}
