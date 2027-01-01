@@ -15,7 +15,7 @@
       "KEY_TO_PAMI"
     ]
   },
-  // plan のあいだは、することの一覧を書くだけで、Cloudflare を書き換えない。書き換えるのは、apply のときだけ。
-  "vars": { "CLOUDFLARE_MODE": "plan" },
+  // Cloudflare を書き換えるのは、apply のときだけ。plan にすると、することの一覧を書くだけになる。
+  "vars": { "CLOUDFLARE_MODE": "apply" },
   "services": [{ "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare" }]
 }
