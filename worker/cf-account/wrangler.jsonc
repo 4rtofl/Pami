@@ -15,7 +15,7 @@
       "KEY_TO_PAMI"
     ]
   },
-  // plan のあいだは、トークンを発行も削除もしない。書き換えるのは、apply のときだけ。
-  "vars": { "CLOUDFLARE_MODE": "plan" },
+  // トークンを発行し、消すのは、apply のときだけ。plan にすると、どちらもしない。
+  "vars": { "CLOUDFLARE_MODE": "apply" },
   "services": [{ "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare" }]
 }
