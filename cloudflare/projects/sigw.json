@@ -7,7 +7,9 @@
       "bobert"
     ]
   },
-  "owners": "all",
+  "owners": [
+    "4rna-y"
+  ],
   "workers": {
     "sigw": {
       "secrets": {

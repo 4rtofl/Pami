@@ -2,7 +2,9 @@
   "d1": [
     "stock-mcp"
   ],
-  "owners": "all",
+  "owners": [
+    "4rna-y"
+  ],
   "workers": {
     "stock-mcp": {
       "secrets": {
