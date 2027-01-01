@@ -12,6 +12,7 @@ import { MAIL_DOMAIN } from "../../tools/lib/config.mjs";
 import { loadDefinitions } from "../../tools/lib/repo.mjs";
 import { noticeReport, syncMail } from "../../tools/lib/sync.mjs";
 import { XserverClient } from "../../tools/lib/xserver.mjs";
+import { keyTo } from "./caller.mjs";
 
 // wrangler.jsonc の max_retries（2）に 1 を足した数。最後の試みかどうかを知るために使う。
 const MAX_ATTEMPTS = 3;
@@ -22,19 +23,20 @@ export function createMail(deps = {}) {
 
   // もう一度試すときは true を返す。
   async function runSync(env, mode, attempts) {
-    const { sha, files } = await env.PAMI.definitions();
+    const { sha, files } = await env.PAMI.definitions(keyTo(env, "pami"));
+    const report = (result) => env.PAMI.report(result, keyTo(env, "pami"));
     // main に入ったときだけ、結果をコミットに残す。毎日の照合では残さない。
     const check = (conclusion, title, lines) =>
       mode === "apply" ? { conclusion, title, summary: lines.join("\n") } : undefined;
 
     if (!env.XSERVER_API_KEY || !env.XSERVER_SERVER_NAME) {
       const lines = ["エックスサーバーの鍵がまだ置かれていないので、反映しなかった。"];
-      await env.PAMI.report({ sha, check: check("neutral", "反映しなかった", lines) });
+      await report({ sha, check: check("neutral", "反映しなかった", lines) });
       return false;
     }
 
     const stop = async (lines) => {
-      await env.PAMI.report({ sha, check: check("failure", "反映しなかった", lines), issue: lines.join("\n") });
+      await report({ sha, check: check("failure", "反映しなかった", lines), issue: lines.join("\n") });
       return false;
     };
     // 受付の Worker が検査した定義でも、ここでもう一度検査する。
@@ -54,7 +56,7 @@ export function createMail(deps = {}) {
     const result = await syncMail({
       model: repo.model,
       client: makeXserver(env),
-      dns: env.DNS ? { sync: (request) => env.DNS.sync(request) } : null,
+      dns: env.DNS ? { sync: (request) => env.DNS.sync(request, keyTo(env, "pami-dns")) } : null,
       domain: MAIL_DOMAIN,
       nameMap,
       mode: "apply",
@@ -62,7 +64,7 @@ export function createMail(deps = {}) {
       allowDelete: mode === "apply",
     });
     const again = result.failed && attempts < MAX_ATTEMPTS;
-    await env.PAMI.report({
+    await report({
       sha,
       check: check(result.failed ? "failure" : "success", result.failed ? "失敗がある" : "反映した", [
         "反映の結果:",

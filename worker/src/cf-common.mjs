@@ -2,6 +2,7 @@
 
 import { CloudflareApi } from "../../tools/lib/cloudflare/api.mjs";
 import { loadDefinitions } from "../../tools/lib/repo.mjs";
+import { keyTo } from "./caller.mjs";
 
 export const cloudflareApi = (env) => new CloudflareApi({ token: env.CLOUDFLARE_API_TOKEN, accountId: env.CLOUDFLARE_ACCOUNT_ID });
 
@@ -10,7 +11,7 @@ export const isApply = (env) => env.CLOUDFLARE_MODE === "apply";
 
 // main の今の定義を、受付の Worker から自分で読む。呼び出した側から渡された内容は、使わない。
 export async function readDefinitions(env) {
-  const { sha, files } = await env.PAMI.definitions();
+  const { sha, files } = await env.PAMI.definitions(keyTo(env, "pami"));
   const { errors, model } = loadDefinitions(new Map(files));
   if (errors.length > 0) throw new Error("定義ファイルに誤りがある");
   if (model.cloudflare === null) throw new Error("Cloudflare の定義がない");

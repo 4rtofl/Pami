@@ -8,7 +8,14 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
+  // Worker どうしの呼び出しを確かめる鍵の名前。値は、シークレットに置く。1 つでもなければ、デプロイは失敗する。
+  "secrets": {
+    "required": [
+      "KEY_FROM_PAMI_CF_WORKERS",
+      "KEY_TO_PAMI"
+    ]
+  },
   // plan のあいだは、トークンを発行も削除もしない。書き換えるのは、apply のときだけ。
   "vars": { "CLOUDFLARE_MODE": "plan" },
-  "services": [{ "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare", "props": { "caller": "pami-cf-account" } }]
+  "services": [{ "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare" }]
 }

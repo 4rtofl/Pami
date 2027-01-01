@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { COMMANDS, SETUP_PROMPT, createBot, requestMessage, settingsLines, setupMessage } from "../src/bot.mjs";
 import { verifyDiscordSignature } from "../src/discord.mjs";
 import { APPLICATION_ID, BOT_TOKEN, FakeDiscord } from "./fake-discord.mjs";
+import { guarded, keyFor } from "./keys.mjs";
 
 const hex = (bytes) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 const KEYS = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
@@ -26,10 +27,10 @@ async function signed(interaction, { timestamp = "1700000000", tamper = false } 
 }
 
 // にせの Discord と、にせの登録用の Worker をつないだ PamiBot を作る。
-function setup({ pending = {}, serverName, cloudflare } = {}) {
+function setup({ pending = {}, serverName, cloudflare, overdue = false } = {}) {
   const discord = new FakeDiscord();
   const calls = [];
-  const register = {
+  const register = guarded(keyFor("pami-bot", "pami-mail-register"), {
     pending: async (githubId) => {
       calls.push(["pending", githubId]);
       return pending[githubId] ?? [];
@@ -42,14 +43,17 @@ function setup({ pending = {}, serverName, cloudflare } = {}) {
       calls.push(["issue", githubId]);
       return { ok: true, password: ISSUED, expiresAt: 1_700_000_900_000 };
     },
-  };
+    adminOverdue: async () => overdue,
+  });
   const env = {
     DISCORD_PUBLIC_KEY: PUBLIC_KEY,
     DISCORD_APPLICATION_ID: APPLICATION_ID,
     DISCORD_BOT_TOKEN: BOT_TOKEN,
     MEMBER_DISCORD_IDS: MEMBERS,
     REGISTER: register,
-    ...(cloudflare ? { CLOUDFLARE: cloudflare(calls) } : {}),
+    KEY_TO_PAMI_MAIL_REGISTER: keyFor("pami-bot", "pami-mail-register"),
+    KEY_TO_PAMI_CF_WORKERS: keyFor("pami-bot", "pami-cf-workers"),
+    ...(cloudflare ? { CLOUDFLARE: guarded(keyFor("pami-bot", "pami-cf-workers"), cloudflare(calls)) } : {}),
     ...(serverName === undefined ? {} : { MAIL_SERVER_NAME: serverName }),
   };
   const waiting = [];
@@ -233,7 +237,7 @@ test("知らせ: DM を受け取らない設定のメンバーには、やり直
 });
 
 test("知らせ: 失効できないことを、対応表の全員に DM で知らせる。文面は決まったものだけ", async () => {
-  const context = setup();
+  const context = setup({ overdue: true });
   context.discord.refuse.set("111", 50007);
   await context.bot.handle({ type: "alert", kind: "admin-expire", text: "任意の文面" }, context.env);
   assert.deepEqual(context.discord.dms.map((dm) => dm.userId), ["222"]);
@@ -241,6 +245,12 @@ test("知らせ: 失効できないことを、対応表の全員に DM で知�
   assert.ok(!JSON.stringify(context.discord.dms).includes("任意の文面"));
   await context.bot.handle({ type: "alert", kind: "toString" }, context.env);
   assert.equal(context.discord.dms.length, 1);
+});
+
+test("知らせ: 失効が遅れていないのに届いた合図では、誰にも知らせない", async () => {
+  const context = setup();
+  assert.equal(await context.bot.handle({ type: "alert", kind: "admin-expire" }, context.env), false);
+  assert.deepEqual(context.discord.dms, []);
 });
 
 test("準備: コマンドを登録する。鍵がなければ、何もしない", async () => {

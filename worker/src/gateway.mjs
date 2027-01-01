@@ -141,12 +141,13 @@ export function createGateway(deps = {}) {
 
   async function run(job, env, attempts) {
     const github = makeGitHub(env);
-    if (job?.type === "check") return runCheck(github, env, job.number, attempts);
+    // 番号は、API のパスに入る。整数でないものは、下で捨てる。
+    if (job?.type === "check" && Number.isSafeInteger(job.number) && job.number > 0) return runCheck(github, env, job.number, attempts);
     if (job?.type === "recheck") {
       for (const number of await github.openPulls(BRANCH)) await env.JOBS.send({ type: "check", number });
       return;
     }
-    console.error("知らない種類の仕事なので、捨てた。");
+    console.error("知らない形の仕事なので、捨てた。");
   }
 
   async function mainFiles(env) {

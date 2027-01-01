@@ -13,30 +13,34 @@ export default {
 };
 
 // 反映の Worker（pami-mail）と登録用の Worker（pami-mail-register）だけが呼べる入り口。外からは届かない。
+// 最後の引数は、呼び出し元を確かめる鍵。
 export class Internal extends WorkerEntrypoint {
-  definitions() {
+  async definitions(key) {
+    await requireCaller(this.env, ["pami-mail", "pami-mail-register"], key);
     return gateway.definitions(this.env);
   }
-  applicant(request) {
+  async applicant(request, key) {
+    await requireCaller(this.env, ["pami-mail-register"], key);
     return gateway.applicant(this.env, request);
   }
-  report(result) {
+  async report(result, key) {
+    await requireCaller(this.env, ["pami-mail", "pami-mail-register"], key);
     return gateway.report(this.env, result);
   }
 }
 
-// Cloudflare の Worker だけが呼べる入り口。呼び出し元は、バインディングの props で確かめる。
+// Cloudflare の Worker だけが呼べる入り口。最後の引数は、呼び出し元を確かめる鍵。
 export class Cloudflare extends WorkerEntrypoint {
-  definitions() {
-    requireCaller(this.ctx, ["pami-cf", "pami-cf-account", "pami-cf-data", "pami-cf-workers"]);
+  async definitions(key) {
+    await requireCaller(this.env, ["pami-cf", "pami-cf-account", "pami-cf-data", "pami-cf-workers"], key);
     return gateway.cloudflareDefinitions(this.env);
   }
-  applicant(request) {
-    requireCaller(this.ctx, ["pami-cf-workers"]);
+  async applicant(request, key) {
+    await requireCaller(this.env, ["pami-cf-workers"], key);
     return gateway.cloudflareApplicant(this.env, request);
   }
-  report(result) {
-    requireCaller(this.ctx, ["pami-cf"]);
+  async report(result, key) {
+    await requireCaller(this.env, ["pami-cf"], key);
     return gateway.cloudflareReport(this.env, result);
   }
 }

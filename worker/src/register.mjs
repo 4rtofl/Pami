@@ -12,6 +12,7 @@ import { MAIL_DOMAIN } from "../../tools/lib/config.mjs";
 import { ADMIN, loadDefinitions } from "../../tools/lib/repo.mjs";
 import { randomPassword } from "../../tools/lib/sync.mjs";
 import { XserverClient } from "../../tools/lib/xserver.mjs";
+import { keyTo } from "./caller.mjs";
 
 // admin の受信箱のパスワードは、発行から 15 分で失効させる。
 export const EXPIRE_MS = 15 * 60 * 1000;
@@ -71,13 +72,14 @@ export function createRegistrar(deps = {}) {
       console.error(`notice: ${error.message}`);
     }
   };
+  const report = (env, result) => env.PAMI.report(result, keyTo(env, "pami"));
   const notice = (lines) =>
     ["受信箱のパスワードの処理で、知らせることが見つかりました。", "", ...lines, ""].join("\n");
 
   return {
     // main の定義を読み、増えた世代番号の分だけ処理する。もう一度試すときは true を返す。
     async sync(storage, env, attempts = 1) {
-      const { sha, files } = await env.PAMI.definitions();
+      const { sha, files } = await env.PAMI.definitions(keyTo(env, "pami"));
       // 定義の誤りは、メールの反映の Worker が知らせる。ここでは、何もしない。
       const repo = loadDefinitions(new Map(files));
       if (repo.errors.length > 0) return false;
@@ -127,7 +129,7 @@ export function createRegistrar(deps = {}) {
         if (generation <= (state.set[inbox] ?? 0)) continue;
         if (inbox === ADMIN) {
           // 申請者は、世代番号を増やした Pull Request を出した人。受付の Worker が、GitHub で調べる。
-          const applicant = await env.PAMI.applicant({ path: ADMIN_PATH, generation });
+          const applicant = await env.PAMI.applicant({ path: ADMIN_PATH, generation }, keyTo(env, "pami"));
           if (applicant && [...members.values()].includes(applicant.githubId)) {
             state.pending[inbox] = { kind: "issue", generation, githubId: applicant.githubId, at: now() };
             accepted.add(applicant.githubId);
@@ -151,7 +153,7 @@ export function createRegistrar(deps = {}) {
       if (lines.length === 0) return false;
       if (accepted.size > 0) lines.push("", "PamiBot から DM が届かないときは、Discord のサーバーで `/pami` を実行する。");
       const again = failed && attempts < MAX_ATTEMPTS;
-      await env.PAMI.report({
+      await report(env, {
         sha,
         check: {
           kind: "register",
@@ -231,6 +233,13 @@ export function createRegistrar(deps = {}) {
       return { ok: true, password, expiresAt: at + EXPIRE_MS };
     },
 
+    // 発行から 20 分たっても、admin の受信箱のパスワードを失効できていないかどうか。
+    // PamiBot が、全員に知らせる前に、合図が本当かどうかを確かめるために呼ぶ。
+    async adminOverdue(storage) {
+      const { issued } = await load(storage);
+      return issued !== null && !issued.randomized && now() >= issued.at + NOTICE_MS;
+    },
+
     // 失効の予定の時刻に動く。admin の受信箱のパスワードを乱数に変え、転送先を確かめる。
     // 失敗しても誤りを投げず、時間を置いて自分でやり直す。成功するまで続ける。
     async alarm(storage, env) {
@@ -257,7 +266,7 @@ export function createRegistrar(deps = {}) {
         state.issued = null;
         await save(storage, state);
         if (drift) {
-          await env.PAMI.report({
+          await report(env, {
             issue: notice(["- admin の受信箱に、定義にない転送先があったので、消した。メールが外に出ていたおそれがある"]),
           }).catch((error) => console.error(`expire: ${error.message}`));
         }
@@ -266,7 +275,7 @@ export function createRegistrar(deps = {}) {
         console.error(`expire: ${error.message}`);
         if (!state.issued.randomized && !state.issued.notified && now() >= state.issued.at + NOTICE_MS) {
           try {
-            await env.PAMI.report({
+            await report(env, {
               issue: notice([
                 "- admin の受信箱のパスワードを、発行から 20 分たっても、乱数に変えられていない。管理者が、エックスサーバーの管理画面でパスワードを変える",
               ]),

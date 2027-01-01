@@ -127,6 +127,7 @@ npx wrangler secret put XSERVER_API_KEY --config mail/wrangler.jsonc
 | `pami-cf`、`pami-cf-data`、`pami-cf-workers`、`pami-cf-account` | `CLOUDFLARE_API_TOKEN` | Cloudflare の API トークン。権限は、Worker ごとに違います（[Cloudflare の管理](docs/cloudflare.md)の「仕組み」） |
 | `pami-cf`、`pami-cf-data`、`pami-cf-workers`、`pami-cf-account` | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウントの ID |
 | `pami-cf-workers` | `CLOUDFLARE_BUILDS_TOKEN` | Workers Builds の設定を書く、管理者のトークン |
+| `pami-autoconfig` のほかのすべて | `KEY_TO_…`、`KEY_FROM_…`、`KEY_SELF` | Worker どうしの呼び出しで、呼び出し元を確かめる鍵。名前と、同じ値を入れる組は、[Cloudflare の管理](docs/cloudflare.md)の「呼び出し元の確認」にあります。ないと、デプロイが失敗します |
 
 ## このリポジトリは公開されています
 

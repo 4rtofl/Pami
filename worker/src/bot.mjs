@@ -9,6 +9,7 @@
 // 決まりは docs/credentials.md にある。
 
 import { MAIL_DOMAIN } from "../../tools/lib/config.mjs";
+import { keyTo } from "./caller.mjs";
 import { Discord, verifyDiscordSignature } from "./discord.mjs";
 import { IMAP_PORT, SMTP_PORT, mailServerName } from "./mailserver.mjs";
 import { MAX_SECRET } from "./cf-workers.mjs";
@@ -51,10 +52,16 @@ export const COMMANDS = [
     contexts: [0, 1],
   },
 ];
+const registerKey = (env) => keyTo(env, "pami-mail-register");
+const cloudflareKey = (env) => keyTo(env, "pami-cf-workers");
 // 全員に知らせる文面。キューからは、種類だけを選べる。
+// 合図は信じない。isTrue で、本当に起きているかを、登録用の Worker に確かめてから知らせる。
 const ALERTS = {
-  "admin-expire":
-    "admin の受信箱のパスワードを、発行から 20 分たっても失効できていません。管理者が、エックスサーバーの管理画面でパスワードを変えてください。",
+  "admin-expire": {
+    content:
+      "admin の受信箱のパスワードを、発行から 20 分たっても失効できていません。管理者が、エックスサーバーの管理画面でパスワードを変えてください。",
+    isTrue: (env) => env.REGISTER.adminOverdue(registerKey(env)),
+  },
 };
 
 const json = (body, status = 200) =>
@@ -167,7 +174,7 @@ export function createBot(deps = {}) {
   const githubIdOf = (env, discordId) => memberMap(env).find((member) => member.discordId === discordId)?.githubId ?? null;
 
   // Cloudflare の申請の一覧。つないでいなければ、ないものとして扱う。
-  const cloudflarePending = async (env, githubId) => (env.CLOUDFLARE ? env.CLOUDFLARE.pending(githubId) : []);
+  const cloudflarePending = async (env, githubId) => (env.CLOUDFLARE ? env.CLOUDFLARE.pending(githubId, cloudflareKey(env)) : []);
 
   // 文面のあとに、メールアプリに設定する値を足す。サーバーの名前が置かれていなければ、足さない。
   function withSettings(env, content, address = null) {
@@ -210,7 +217,7 @@ export function createBot(deps = {}) {
 
     if (interaction.type === 2 && interaction.data?.name === COMMAND) {
       const [requests, cloudflare] = await Promise.all([
-        env.REGISTER.pending(githubId),
+        env.REGISTER.pending(githubId, registerKey(env)),
         // Cloudflare の側が失敗しても、メールの申請は使えるようにする。
         cloudflarePending(env, githubId).catch((error) => {
           console.error(`cloudflare: ${error.message}`);
@@ -241,7 +248,7 @@ export function createBot(deps = {}) {
     }
 
     if (interaction.type === 3 && interaction.data?.custom_id === BUTTON_SET) {
-      const requests = await env.REGISTER.pending(githubId);
+      const requests = await env.REGISTER.pending(githubId, registerKey(env));
       if (!requests.some((request) => request.kind === "set")) {
         return reply("受け付けている申請が、ありません。使ったあとか、期限が切れています。");
       }
@@ -271,7 +278,7 @@ export function createBot(deps = {}) {
 
     if (interaction.type === 3 && interaction.data?.custom_id === BUTTON_ISSUE) {
       return later(env, ctx, interaction, async () => {
-        const result = await env.REGISTER.issueAdmin(githubId);
+        const result = await env.REGISTER.issueAdmin(githubId, registerKey(env));
         if (!result.ok) return `発行できませんでした。${result.reason}`;
         return [
           `admin の受信箱のパスワード: \`${result.password}\``,
@@ -283,7 +290,7 @@ export function createBot(deps = {}) {
     if (interaction.type === 5 && interaction.data?.custom_id === MODAL_PASSWORD) {
       const password = inputValue(interaction, INPUT_PASSWORD);
       return later(env, ctx, interaction, async () => {
-        const result = await env.REGISTER.submitPassword(githubId, password);
+        const result = await env.REGISTER.submitPassword(githubId, password, registerKey(env));
         if (!result.ok) return `設定できませんでした。${result.reason}`;
         return withSettings(env, `${result.inbox} の受信箱のパスワードを設定しました。`, `${result.inbox}@${MAIL_DOMAIN}`);
       });
@@ -293,7 +300,7 @@ export function createBot(deps = {}) {
     if (env.CLOUDFLARE && typeof customId === "string") {
       if (interaction.type === 3 && customId.startsWith(BUTTON_SECRET)) {
         const id = customId.slice(BUTTON_SECRET.length);
-        const request = (await env.CLOUDFLARE.pending(githubId)).find((item) => item.id === id && item.kind === "secret");
+        const request = (await env.CLOUDFLARE.pending(githubId, cloudflareKey(env))).find((item) => item.id === id && item.kind === "secret");
         if (!request) return reply("受け付けている申請が、ありません。使ったあとか、期限が切れています。");
         return json({
           type: MODAL,
@@ -316,7 +323,7 @@ export function createBot(deps = {}) {
         const id = customId.slice(MODAL_SECRET.length);
         const value = inputValue(interaction, INPUT_SECRET);
         return later(env, ctx, interaction, async () => {
-          const result = await env.CLOUDFLARE.submitSecret(githubId, id, value);
+          const result = await env.CLOUDFLARE.submitSecret(githubId, id, value, cloudflareKey(env));
           if (!result.ok) return `登録できませんでした。${result.reason}`;
           return `Worker \`${result.worker}\` のシークレット \`${result.secret}\` を登録しました。`;
         });
@@ -325,7 +332,7 @@ export function createBot(deps = {}) {
       if (interaction.type === 3 && customId.startsWith(BUTTON_VIEW)) {
         const id = customId.slice(BUTTON_VIEW.length);
         return later(env, ctx, interaction, async () => {
-          const result = await env.CLOUDFLARE.issueView(githubId, id);
+          const result = await env.CLOUDFLARE.issueView(githubId, id, cloudflareKey(env));
           if (!result.ok) return `発行できませんでした。${result.reason}`;
           return [
             `Worker \`${result.worker}\` の閲覧用のトークン: \`${result.value}\``,
@@ -384,7 +391,7 @@ export function createBot(deps = {}) {
         // 合図の中身は信じない。申請が本当にあるかを、登録用の Worker に確かめる。
         // 知らせてきた側の申請だけを送る。もう片方の申請を、二重に知らせないため。
         const cloudflare = job.source === "cloudflare";
-        const requests = cloudflare ? await cloudflarePending(env, job.githubId) : await env.REGISTER.pending(job.githubId);
+        const requests = cloudflare ? await cloudflarePending(env, job.githubId) : await env.REGISTER.pending(job.githubId, registerKey(env));
         if (requests.length === 0) return false;
         try {
           await discord.sendDm(discordId, cloudflare ? requestMessage([], requests) : requestMessage(requests));
@@ -401,10 +408,12 @@ export function createBot(deps = {}) {
       }
 
       if (job?.type === "alert" && Object.hasOwn(ALERTS, job.kind)) {
+        const { content, isTrue } = ALERTS[job.kind];
+        if (!(await isTrue(env))) return false;
         let failed = false;
         for (const member of memberMap(env)) {
           try {
-            await discord.sendDm(member.discordId, { content: ALERTS[job.kind] });
+            await discord.sendDm(member.discordId, { content });
           } catch (error) {
             if (!error.cannotDm) failed = true;
           }

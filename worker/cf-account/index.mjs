@@ -9,14 +9,14 @@ const account = createCfAccount();
 // 外からの接続は受けない。
 export default { fetch: () => new Response("not found", { status: 404 }) };
 
-// Worker を書く Worker（pami-cf-workers）だけが呼べる入り口。
+// Worker を書く Worker（pami-cf-workers）だけが呼べる入り口。最後の引数は、呼び出し元を確かめる鍵。
 export class Tokens extends WorkerEntrypoint {
-  issue(name) {
-    requireCaller(this.ctx, ["pami-cf-workers"]);
+  async issue(name, key) {
+    await requireCaller(this.env, ["pami-cf-workers"], key);
     return account.issue(this.env, name);
   }
-  prune() {
-    requireCaller(this.ctx, ["pami-cf-workers"]);
+  async prune(key) {
+    await requireCaller(this.env, ["pami-cf-workers"], key);
     return account.prune(this.env);
   }
 }

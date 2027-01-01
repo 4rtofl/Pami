@@ -1,6 +1,10 @@
 {
   "known_tokens": [
     "bobert GitHub Actions deploy",
+    "pami-cf",
+    "pami-cf-account",
+    "pami-cf-data",
+    "pami-cf-workers",
     "pami-dns (4rtofl.org DNS edit)"
   ],
   "limits": {

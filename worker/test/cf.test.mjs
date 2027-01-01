@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CloudflareApi } from "../../tools/lib/cloudflare/api.mjs";
 import { cloudflareFiles, defaultFiles } from "../../tools/test/helpers.mjs";
-import { requireCaller } from "../src/caller.mjs";
 import { createCfAccount, VIEW_MS } from "../src/cf-account.mjs";
 import { createCfData } from "../src/cf-data.mjs";
 import { createCfWorkers, secretProblem } from "../src/cf-workers.mjs";
@@ -13,6 +12,7 @@ import { CLOUDFLARE_CHECK_NAME, CLOUDFLARE_ISSUE_TITLE, CLOUDFLARE_NAME, createG
 import { REQUEST_MS } from "../src/register.mjs";
 import { ACCOUNT_ID, FakeCloudflareApi, TOKENS } from "./fake-cf-api.mjs";
 import { FakeGitHub, KEYS, REPO } from "./fake-github.mjs";
+import { guarded, keyFor } from "./keys.mjs";
 
 class FakeStorage {
   constructor() {
@@ -37,34 +37,47 @@ function setup(projects = {}, options = {}, { mode = "apply", more = {} } = {}) 
   const storage = new FakeStorage();
   let names = {};
 
-  const PAMI = {
-    definitions: () => gateway.cloudflareDefinitions(gatewayEnv),
-    applicant: (request) => gateway.cloudflareApplicant(gatewayEnv, structuredClone(request)),
-    report: (result) => gateway.cloudflareReport(gatewayEnv, structuredClone(result)),
-  };
+  // 呼ぶ側ごとに、違う鍵を渡すことを確かめる。
+  const pami = (caller) => ({
+    KEY_TO_PAMI: keyFor(caller, "pami"),
+    PAMI: guarded(keyFor(caller, "pami"), {
+      definitions: () => gateway.cloudflareDefinitions(gatewayEnv),
+      applicant: (request) => gateway.cloudflareApplicant(gatewayEnv, structuredClone(request)),
+      report: (result) => gateway.cloudflareReport(gatewayEnv, structuredClone(result)),
+    }),
+  });
   const make = (token) => () => new CloudflareApi({ token, accountId: ACCOUNT_ID, fetchImpl: api.fetch });
-  const env = (rest) => ({ PAMI, CLOUDFLARE_MODE: mode, CLOUDFLARE_API_TOKEN: "x", CLOUDFLARE_ACCOUNT_ID: "x", ...rest });
+  const env = (caller, rest) => ({ ...pami(caller), CLOUDFLARE_MODE: mode, CLOUDFLARE_API_TOKEN: "x", CLOUDFLARE_ACCOUNT_ID: "x", ...rest });
   const now = () => clock.now;
 
   const account = createCfAccount({ api: make(TOKENS.account), now });
-  const accountEnv = env();
+  const accountEnv = env("pami-cf-account");
   const data = createCfData({ api: make(TOKENS.data) });
-  const dataEnv = env();
+  const dataEnv = env("pami-cf-data");
   let ids = 0;
   const workers = createCfWorkers({ api: make(TOKENS.workers), builds: make(TOKENS.builds), now, newId: () => `request-${(ids += 1)}` });
-  const workersEnv = env({
-    ACCOUNT: { issue: (name) => account.issue(accountEnv, name), prune: () => account.prune(accountEnv) },
+  const workersEnv = env("pami-cf-workers", {
+    KEY_TO_PAMI_CF_ACCOUNT: keyFor("pami-cf-workers", "pami-cf-account"),
+    ACCOUNT: guarded(keyFor("pami-cf-workers", "pami-cf-account"), {
+      issue: (name) => account.issue(accountEnv, name),
+      prune: () => account.prune(accountEnv),
+    }),
     NOTICES: { send: async (body) => notices.push(body) },
   });
   const cf = createCf({ api: make(TOKENS.read) });
-  const cfEnv = env({
+  const cfEnv = env("pami-cf", {
+    KEY_TO_PAMI_CF_DATA: keyFor("pami-cf", "pami-cf-data"),
+    KEY_TO_PAMI_CF_WORKERS: keyFor("pami-cf", "pami-cf-workers"),
     CLOUDFLARE: { send: async (body) => queued.push(body) },
-    DATA: { reflect: (sha) => data.reflect(dataEnv, sha), cleanup: (sha) => data.cleanup(dataEnv, sha) },
-    WORKERS: {
+    DATA: guarded(keyFor("pami-cf", "pami-cf-data"), {
+      reflect: (sha) => data.reflect(dataEnv, sha),
+      cleanup: (sha) => data.cleanup(dataEnv, sha),
+    }),
+    WORKERS: guarded(keyFor("pami-cf", "pami-cf-workers"), {
       reflect: (sha) => workers.reflect(storage, workersEnv, sha),
       cleanup: (sha) => workers.cleanup(storage, workersEnv, sha),
       placed: () => workers.placed(storage),
-    },
+    }),
   });
   const memory = { load: async () => structuredClone(names), save: async (value) => (names = structuredClone(value)) };
 
@@ -100,13 +113,6 @@ function setup(projects = {}, options = {}, { mode = "apply", more = {} } = {}) 
 
 const worker = (rest = {}) => ({ foo: { owners: ["alice"], workers: { foo: rest } } });
 const summary = (context, name = CLOUDFLARE_NAME) => context.last(name).output.summary;
-
-test("呼び出し元: props に、許した Worker の名前がなければ、受け付けない", () => {
-  requireCaller({ props: { caller: "pami-cf" } }, ["pami-cf"]);
-  for (const ctx of [undefined, {}, { props: {} }, { props: { caller: "bobert" } }, { props: { caller: ["pami-cf"] } }]) {
-    assert.throws(() => requireCaller(ctx, ["pami-cf"]), /受け付けなかった/);
-  }
-});
 
 test("1時間ごとの起動で、照合をキューに入れる。知らない仕事は捨てる", async () => {
   const context = setup();

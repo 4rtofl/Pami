@@ -9,14 +9,14 @@ const data = createCfData();
 // 外からの接続は受けない。
 export default { fetch: () => new Response("not found", { status: 404 }) };
 
-// 反映の進行役だけが呼べる入り口。
+// 反映の進行役だけが呼べる入り口。最後の引数は、呼び出し元を確かめる鍵。
 export class Reflect extends WorkerEntrypoint {
-  reflect(sha) {
-    requireCaller(this.ctx, ["pami-cf"]);
+  async reflect(sha, key) {
+    await requireCaller(this.env, ["pami-cf"], key);
     return data.reflect(this.env, sha);
   }
-  cleanup(sha) {
-    requireCaller(this.ctx, ["pami-cf"]);
+  async cleanup(sha, key) {
+    await requireCaller(this.env, ["pami-cf"], key);
     return data.cleanup(this.env, sha);
   }
 }

@@ -10,6 +10,7 @@ import { CloudflareApi } from "../../tools/lib/cloudflare/api.mjs";
 import { ORG, tokenSecrets } from "../../tools/lib/cloudflare/definitions.mjs";
 import { desiredTokens, emptyMemory, planWorkerCleanup, planWorkers, removalProblem } from "../../tools/lib/cloudflare/plan.mjs";
 import { eachSlowly, findZones } from "../../tools/lib/cloudflare/state.mjs";
+import { keyTo } from "./caller.mjs";
 import { cloudflareApi, isApply, MOVED, perform, readDefinitions } from "./cf-common.mjs";
 import { REQUEST_MS } from "./register.mjs";
 
@@ -128,7 +129,7 @@ export function createCfWorkers(deps = {}) {
     let tokenUuid = placed?.tokenUuid;
     let leftover = false;
     if (action.issue) {
-      const token = await env.ACCOUNT.issue(name);
+      const token = await env.ACCOUNT.issue(name, keyTo(env, "pami-cf-account"));
       leftover = token.leftover;
       tokenUuid = await builds.createBuildToken({ name, value: token.value, tokenId: token.id });
       if (typeof tokenUuid !== "string") throw new Error("ビルド用のトークンの登録を確かめられなかった");
@@ -203,7 +204,7 @@ export function createCfWorkers(deps = {}) {
       else if (op === "remember-secret") memory.secrets[`${worker}/${action.secret}`] = action.generation;
       else if (op === "build") await connectBuild(env, memory, action, ids.get(worker));
       else if (op === "r2-token") {
-        const issued = await env.ACCOUNT.issue(action.name);
+        const issued = await env.ACCOUNT.issue(action.name, keyTo(env, "pami-cf-account"));
         const [value, id] = tokenSecrets(action.token);
         await api.putSecret(worker, value, issued.value);
         memory.placed.secrets[`${worker}/${value}`] = true;
@@ -213,7 +214,7 @@ export function createCfWorkers(deps = {}) {
         memory.tokens[action.name] = action.token.generation;
       } else if (op === "ask-secret") {
         const { project, secret, generation } = action;
-        const applicant = await env.PAMI.applicant({ project, worker, secret, generation });
+        const applicant = await env.PAMI.applicant({ project, worker, secret, generation }, keyTo(env, "pami"));
         const name = members.find((member) => member.github_id === applicant?.githubId)?.name;
         memory.secrets[`${worker}/${secret}`] = generation;
         if (name === undefined || !isOwner(cloudflare.projects[project], name)) {
@@ -315,7 +316,7 @@ export function createCfWorkers(deps = {}) {
     });
     let pruned;
     try {
-      pruned = await env.ACCOUNT.prune();
+      pruned = await env.ACCOUNT.prune(keyTo(env, "pami-cf-account"));
     } catch (error) {
       pruned = { failed: true, lines: [`- 定義から消えたトークンを消す: 失敗した（${error.message}）`] };
     }
@@ -379,7 +380,7 @@ export function createCfWorkers(deps = {}) {
         const { project, worker, member } = request;
         let issued;
         try {
-          issued = await env.ACCOUNT.issue(`pami:${project}:view:${worker}:${member}`);
+          issued = await env.ACCOUNT.issue(`pami:${project}:view:${worker}:${member}`, keyTo(env, "pami-cf-account"));
         } catch (error) {
           return { ok: false, reason: `発行できなかった（${error.message}）` };
         }
