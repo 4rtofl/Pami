@@ -128,7 +128,7 @@ export function createGateway(deps = {}) {
       if (missing.length === 0) {
         await postApproval("success", judgement.level === 0 ? "承認は要らない" : "承認がそろった", lines);
       } else {
-        if (lacking === "neutral") lines.push("", "今は構築中なので、承認を必須にしていない。");
+        if (lacking === "neutral") lines.push("", "今は、承認を必須にしていない（maintain）。");
         await postApproval(lacking, "承認が足りない", lines);
       }
     } catch (error) {

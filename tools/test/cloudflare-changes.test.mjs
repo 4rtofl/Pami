@@ -126,12 +126,13 @@ test("世代番号: 変えられるのは、main の持ち主だけ。全員の�
 
 });
 
-test("ビルド: つなげるのは、main の持ち主だけ。レベルは、持ち主で決まる", () => {
+test("ビルド: つなげるのは、main の持ち主だけ。つなぐ変更は、持ち主にかかわらずレベル3", () => {
   const build = (owners, value) => own(owners, { repository: { id: 1, name: "4rtofl/foo" }, workers: { foo: value ? { build: value } : {} } });
   const value = { config: "wrangler.jsonc", root: "/" };
   assert.match(error(build(["bob"]), build(["bob"], value)), /持ち主しか/);
   assert.equal(check(build(["bob"]), build(["bob"], value), { by: "bob" }).ok, true);
-  assert.deepEqual(level(build(["alice"]), build(["alice"], value)), [0, []]);
+  assert.deepEqual(level(build(["alice"]), build(["alice"], value)), [3, []]);
+  assert.deepEqual(level(own(["alice"]), build(["alice"])), [3, []], "リポジトリを足すだけでも、レベル3");
   const lines = check(build(["alice"]), build(["alice"], value)).lines.join("\n");
   assert.ok(lines.includes("Worker foo を Workers Builds につなぐ"));
   // 設定を変えるのと、外すのは、承認があれば、ほかのメンバーもできる。
