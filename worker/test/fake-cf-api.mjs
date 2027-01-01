@@ -7,7 +7,7 @@ export const TOKENS = { read: "cf-token", data: "data-token", workers: "workers-
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const ok = (result, extra = {}) => json({ success: true, errors: [], messages: [], result, ...extra });
 // 本物の誤りの本文には、ID や値が入ることがある。文面に混ざらないことを確かめるために、目印を入れる。
-const bad = (status, why = "だめ") => json({ success: false, errors: [{ code: 1, message: `LEAK ${why}` }], messages: [], result: null }, status);
+const bad = (status, why = "だめ", code = 1) => json({ success: false, errors: [{ code, message: `LEAK ${why}` }], messages: [], result: null }, status);
 
 export class FakeCloudflareApi {
   constructor() {
@@ -26,6 +26,7 @@ export class FakeCloudflareApi {
     this.zones = ["4rtofl.org", "gasho.app"].map((name) => ({ id: `zone-${name}`, name }));
     this.fullBuckets = new Set();
     this.writes = []; // 書き換えた呼び出し
+    this.bodies = []; // 書き換えた呼び出しの、経路と本文
     this.broken = new Set(); // 失敗させる「メソッド 経路の一部」
     this.fetch = this.fetch.bind(this);
   }
@@ -59,6 +60,7 @@ export class FakeCloudflareApi {
       }[role];
       if (!allowed) return bad(403);
       this.writes.push(`${role} ${method} ${path}`);
+      if (body) this.bodies.push({ call: `${method} ${path}`, body });
     }
     return this.route(method, path, searchParams, body, form);
   }
@@ -96,8 +98,11 @@ export class FakeCloudflareApi {
     if ((match = path.match(/^\/workers\/scripts\/([^/]+)(\/.*)?$/))) return this.script(method, match[1], match[2] ?? "", body, form);
     if (path === "/workers/domains") {
       if (method === "GET") return ok(this.domains);
-      this.domains = this.domains.filter((item) => item.hostname !== body.hostname);
-      this.domains.push({ id: this.id("domain"), hostname: body.hostname, service: body.service });
+      const existing = this.domains.find((item) => item.hostname === body.hostname);
+      if (existing && existing.service !== body.service && body.override_existing_origin !== true) return bad(409, "付いている", 100116);
+      // 付け替えても、ID は変わらない。
+      if (existing) existing.service = body.service;
+      else this.domains.push({ id: this.id("domain"), hostname: body.hostname, service: body.service });
       return ok({});
     }
     if ((match = path.match(/^\/workers\/domains\/(.+)$/)) && method === "DELETE") return remove(this.domains, "id", match[1]);
@@ -143,6 +148,7 @@ export class FakeCloudflareApi {
     if ((match = path.match(/^\/builds\/workers\/(.+)$/))) {
       if (!this.builds.has(match[1])) return bad(404);
       if (method === "DELETE") this.builds.delete(match[1]);
+      if (method === "PATCH" && body.previews_base_config && !body.previews_enabled) return bad(400, "設定が足りない", 12002);
       if (method === "PATCH") this.builds.set(match[1], { ...this.builds.get(match[1]), ...body });
       return ok(this.builds.get(match[1]) ?? null);
     }
@@ -158,7 +164,10 @@ export class FakeCloudflareApi {
     }
     if (!worker) return bad(404);
     if (rest === "" && method === "DELETE") {
+      // カスタムドメインとルートが付いていても、断らずに、一緒に消す。
       this.workers.delete(name);
+      this.domains = this.domains.filter((item) => item.service !== name);
+      this.routes = this.routes.filter((item) => item.script !== name);
       return ok(null);
     }
     if (rest === "/settings" && method === "GET") return ok({ bindings: worker.bindings });
