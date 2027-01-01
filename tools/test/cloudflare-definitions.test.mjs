@@ -141,6 +141,11 @@ test("ホスト名とルート", () => {
   assert.match(error({ hostnames: { "foo.example.com": "foo" } }), /使えるドメイン/);
   assert.match(error({ hostnames: { "evil4rtofl.org": "foo" } }), /使えるドメイン/);
   assert.match(error({ hostnames: { "foo.4rtofl.org": "nobody" } }), /定義にない/);
+  // 消す Worker には付けられない。Worker を消すと、付いているホスト名も一緒に消えるためである。
+  const removed = { foo: { owners: ["alice"], workers: {}, removed: { workers: ["foo"] } } };
+  for (const options of [{ hostnames: { "foo.4rtofl.org": "foo" } }, { routes: { "foo.4rtofl.org/*": "foo" } }]) {
+    assert.match(load(removed, options).errors.join(" / "), /Worker「foo」は、定義にない/);
+  }
   assert.match(error({ hostnames: { "autoconfig.4rtofl.org": "foo" } }), /メール/);
   assert.match(error({ routes: { "autodiscover.4rtofl.org/*": "foo" } }), /メール/);
   assert.match(error({ hostnames: { "mail1.4rtofl.org": "foo" } }, { "mail/subdomains.json": { subdomains: ["mail1"] } }), /メール/);

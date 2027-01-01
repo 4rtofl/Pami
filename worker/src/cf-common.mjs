@@ -27,7 +27,7 @@ export async function perform(actions, { apply, work }) {
   let failed = false;
   for (const action of actions) {
     if (!apply) {
-      if (action.text) lines.push(`- ${action.text}（計画だけ）`);
+      if (action.text) lines.push(`- ${action.text}（計画だけ${action.caution ? `。${action.caution}` : ""}）`);
       continue;
     }
     try {

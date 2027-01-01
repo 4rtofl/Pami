@@ -202,6 +202,7 @@ export class CloudflareApi {
   }
 
   // ほかの Worker から参照されている Worker は、Cloudflare が断る。無理に消す指定（force）は付けない。
+  // カスタムドメインやルートが付いていても断らずに、一緒に消す。残っていないことは、呼ぶ側が確かめる。
   deleteWorker(name) {
     return this.script("Worker の削除", "DELETE", name);
   }
@@ -238,10 +239,12 @@ export class CloudflareApi {
     return lists.flat();
   }
 
-  putDomain(hostname, worker, zone) {
+  // ほかの Worker に付いているホスト名は、Cloudflare が断る（状態 409）。付け替えると分かっているときだけ、replace を渡す。
+  putDomain(hostname, worker, zone, { replace = false } = {}) {
     return this.account("カスタムドメインの登録", "PUT", "/workers/domains", {
       enabled: true,
       hostname,
+      ...(replace ? { override_existing_origin: true } : {}),
       previews_enabled: false,
       service: worker,
       zone_id: zone.id,

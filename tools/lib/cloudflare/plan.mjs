@@ -114,6 +114,11 @@ const ATTACHMENTS = [
   { field: "routes", items: "routes", key: "pattern", label: "ルート" },
 ];
 
+// Worker に付いているホスト名とルート。Worker を消すと、Cloudflare は、これも一緒に消す。
+export function attachmentsOf(state, worker) {
+  return ATTACHMENTS.flatMap(({ items, key, label }) => state[items].filter((item) => item.worker === worker).map((item) => `${label} ${item[key]}`));
+}
+
 // 作る、直す、つなぐ。state は { workers: [{ name, id, tags, secrets }], domains, routes }。
 export function planWorkers(cloudflare, state, memory) {
   const actions = [];
@@ -187,6 +192,7 @@ export function planWorkers(cloudflare, state, memory) {
 }
 
 // 消す、外す。この仕組みが入れたもののうち、定義から消えたものだけを外す。
+// caution は、計画に添える注意。この仕組みが外さないホスト名が付いている Worker は、消さない。
 export function planWorkerCleanup(cloudflare, state, memory) {
   const actions = [];
   const workers = byName(state.workers);
@@ -226,11 +232,16 @@ export function planWorkerCleanup(cloudflare, state, memory) {
       const now = attached.get(name);
       // ほかの人が付け替えたあとなら、もうこの仕組みが付けたものではない。
       if (now?.worker !== worker) actions.push({ op: "forget", map: field, key: name });
-      else actions.push({ op: "detach", field, name, item: now, text: `${label} ${name} を、Worker ${worker} から外す` });
+      else actions.push({ op: "detach", field, name, item: now, target: `${label} ${name}`, text: `${label} ${name} を、Worker ${worker} から外す` });
     }
   }
 
-  for (const item of removals) actions.push({ op: "delete", worker: item.name, text: `Worker ${item.name} を消す` });
+  const detaching = new Set(actions.filter((action) => action.op === "detach").map((action) => action.target));
+  for (const { name: worker } of removals) {
+    const left = attachmentsOf(state, worker).filter((target) => !detaching.has(target));
+    const caution = left.length > 0 ? `${left.join("、")} が付いているあいだは、消さない` : undefined;
+    actions.push({ op: "delete", worker, caution, text: `Worker ${worker} を消す` });
+  }
   return { actions, removals };
 }
 

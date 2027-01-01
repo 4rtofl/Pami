@@ -267,6 +267,61 @@ test("消す: 中身のある R2 は消えずに残り、失敗として知ら�
   assert.equal(context.github.issues.length, 1);
 });
 
+const two = { foo: { owners: ["alice"], workers: { foo: {}, "foo-b": {} } } };
+const oneRemoved = { foo: { owners: ["alice"], workers: { "foo-b": {} }, removed: { workers: ["foo"] } } };
+const attached = (name) => ({ hostnames: { "foo.4rtofl.org": name }, routes: { "x.4rtofl.org/a/*": name } });
+
+test("消す: Worker を消すときは、ホスト名とルートを、先に付け替えるか、外す", async () => {
+  for (const next of [attached("foo-b"), {}]) {
+    const context = setup(two, attached("foo"));
+    await context.run();
+    context.merge(oneRemoved, next);
+    await context.run();
+    const { api } = context;
+    assert.equal(context.last(CLOUDFLARE_NAME).conclusion, "success");
+    assert.deepEqual([...api.workers.keys()], ["foo-b"]);
+    assert.equal(api.writes.at(-1), "workers DELETE /workers/scripts/foo");
+    // 付け替えたものは、前の Worker を消しても残る。
+    const left = next.hostnames ? ["foo-b"] : [];
+    assert.deepEqual([api.domains.map((item) => item.service), api.routes.map((item) => item.script)], [left, left]);
+  }
+});
+
+test("消す: この仕組みが付けたのではないホスト名かルートが付いた Worker は、消さずに知らせる", async () => {
+  const hand = {
+    "ホスト名 hand.4rtofl.org": (api) => api.domains.push({ id: "1", hostname: "hand.4rtofl.org", service: "foo" }),
+    "ルート gasho.app/x": (api) => api.routes.push({ id: "2", zone: "zone-gasho.app", pattern: "gasho.app/x", script: "foo" }),
+  };
+  for (const [name, attach] of Object.entries(hand)) {
+    for (const mode of ["plan", "apply"]) {
+      const context = setup(oneRemoved, {}, { mode });
+      context.api.addWorker("foo");
+      attach(context.api);
+      await context.run("apply", 3);
+      assert.ok(context.api.workers.has("foo"));
+      assert.equal(context.api.domains.length + context.api.routes.length, 1);
+      const text = summary(context);
+      if (mode === "plan") assert.ok(text.includes(`Worker foo を消す（計画だけ。${name} が付いているあいだは、消さない）`), text);
+      else assert.ok(text.includes(`Worker foo を消す: 失敗した（${name} が付いているので、消さなかった）`), text);
+    }
+  }
+});
+
+test("消す: ホスト名を付け替えられなかったか、外せなかったら、Worker を消さない", async () => {
+  for (const [next, broken] of [[attached("foo-b"), "PUT /workers/domains"], [{}, "DELETE /workers/domains"]]) {
+    const context = setup(two, attached("foo"));
+    await context.run();
+    context.merge(oneRemoved, next);
+    context.api.broken.add(broken);
+    assert.deepEqual(await context.run(), { delaySeconds: 300 });
+    assert.ok(context.api.workers.has("foo"));
+    assert.deepEqual(context.api.domains.map((item) => item.service), ["foo"]);
+    context.api.broken.clear();
+    await context.run();
+    assert.deepEqual([...context.api.workers.keys()], ["foo-b"]);
+  }
+});
+
 test("main が先に進んでいたら、書き込む側は何もしない", async () => {
   const context = setup({ foo: { owners: ["alice"], d1: ["foo-db"], workers: { foo: {} } } });
   assert.equal((await context.data.reflect(context.dataEnv, "old")).moved, true);
@@ -516,6 +571,9 @@ test("デプロイ: Worker 1つに絞ったトークンで、Workers Builds に�
   await context.run();
   assert.equal(api.builds.get(tag).production_settings.root_directory, "/web");
   assert.equal(api.buildTokens.length, 1);
+  // 本番以外のビルドを切っているあいだは、previews_base_config を送ると断られる。
+  const updates = () => api.bodies.filter((item) => item.call === `PATCH /builds/workers/${tag}`).map((item) => item.body);
+  assert.deepEqual(updates(), [{ previews_enabled: false, production_settings: { ...connected.production_settings, root_directory: "/web" } }]);
 
   // 世代番号を増やすと、トークンと登録を作り直す。
   const old = api.buildTokens[0].uuid;
@@ -525,6 +583,7 @@ test("デプロイ: Worker 1つに絞ったトークンで、Workers Builds に�
   assert.equal(api.buildTokens.length, 1);
   assert.notEqual(api.buildTokens[0].uuid, old);
   assert.equal(api.builds.get(tag).production_settings.build_token_uuid, api.buildTokens[0].uuid);
+  assert.deepEqual(updates().map((body) => Object.keys(body).sort()), Array(2).fill(["previews_enabled", "production_settings"]));
 
   // リポジトリを変えると、つなぎ直す。
   context.merge(build({ root: "/web", token: 2 }, { id: 43, name: "4rtofl/foo2" }));
@@ -565,9 +624,29 @@ test("ホスト名とルート: 付ける、付け替える、外す", async () 
   context.merge(projects, { hostnames: { "foo.4rtofl.org": "foo-b" }, routes: { "x.4rtofl.org/a/*": "foo-b" } });
   await context.run();
   assert.deepEqual(now(), [[["foo.4rtofl.org", "foo-b"]], [["x.4rtofl.org/a/*", "foo-b"]]]);
+  // ほかの Worker からの付け替えを許す指定は、付け替えるときだけ送る。
+  const domain = { enabled: true, hostname: "foo.4rtofl.org", previews_enabled: false, zone_id: "zone-4rtofl.org", zone_name: "4rtofl.org" };
+  assert.deepEqual(context.api.bodies.filter((item) => item.call === "PUT /workers/domains").map((item) => item.body), [
+    { ...domain, service: "foo" },
+    { ...domain, service: "foo-b", override_existing_origin: true },
+  ]);
   context.merge(projects);
   await context.run();
   assert.deepEqual(now(), [[], []]);
+});
+
+test("ホスト名: 計画のあとに、ほかの Worker に付いていたら、奪わずに失敗する", async () => {
+  const context = setup({ foo: { owners: ["alice"], workers: { foo: {} } } }, { hostnames: { "foo.4rtofl.org": "foo" } });
+  const { api } = context;
+  const route = api.route.bind(api);
+  api.route = (method, path, ...rest) => {
+    if (method === "PUT" && path === "/workers/domains") api.domains.push({ id: "1", hostname: "foo.4rtofl.org", service: "other" });
+    return route(method, path, ...rest);
+  };
+  await context.run();
+  assert.deepEqual(api.domains.map((item) => item.service), ["other"]);
+  assert.ok(summary(context).includes("状態 409"));
+  assert.deepEqual((await context.workers.placed(context.storage)).hostnames, []);
 });
 
 test("ホスト名: この仕組みが付けたのではないものは、付け替えも、外しもしない", async () => {

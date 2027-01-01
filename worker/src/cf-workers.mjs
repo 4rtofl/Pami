@@ -8,7 +8,7 @@
 
 import { CloudflareApi } from "../../tools/lib/cloudflare/api.mjs";
 import { ORG, tokenSecrets } from "../../tools/lib/cloudflare/definitions.mjs";
-import { desiredTokens, emptyMemory, planWorkerCleanup, planWorkers, removalProblem } from "../../tools/lib/cloudflare/plan.mjs";
+import { attachmentsOf, desiredTokens, emptyMemory, planWorkerCleanup, planWorkers, removalProblem } from "../../tools/lib/cloudflare/plan.mjs";
 import { eachSlowly, findZones } from "../../tools/lib/cloudflare/state.mjs";
 import { keyTo } from "./caller.mjs";
 import { cloudflareApi, isApply, MOVED, perform, readDefinitions } from "./cf-common.mjs";
@@ -136,9 +136,9 @@ export function createCfWorkers(deps = {}) {
     }
     try {
       const production = buildSettings(settings, tokenUuid);
-      const preview = { ...production, deploy_command: "npx wrangler preview" };
       if (placed && placed.tag === tag && JSON.stringify(placed.settings.repository) === JSON.stringify(settings.repository)) {
-        await builds.updateBuild(tag, { previews_base_config: preview, previews_enabled: false, production_settings: production });
+        // プレビューを切っているあいだは、previews_base_config を送ると断られる。
+        await builds.updateBuild(tag, { previews_enabled: false, production_settings: production });
       } else {
         // 前からある接続は、置き換える。つなぐリポジトリは、あとから変えられないため。
         if (await builds.buildExists(tag)) await builds.disconnectBuild(tag);
@@ -151,7 +151,7 @@ export function createCfWorkers(deps = {}) {
             repo_id: String(settings.repository.id),
             repo_name: settings.repository.name.slice(ORG.length + 1),
           },
-          previews_base_config: preview,
+          previews_base_config: { ...production, deploy_command: "npx wrangler preview" },
           previews_enabled: false,
           production_settings: production,
           script_tag: tag,
@@ -231,7 +231,8 @@ export function createCfWorkers(deps = {}) {
       } else if (op === "attach") {
         const zone = zoneOf(action.name);
         if (action.field === "hostnames") {
-          await api.putDomain(action.name, worker, zone);
+          // 計画のあとに、ほかの Worker に付いていたら、断られるのが正しい。
+          await api.putDomain(action.name, worker, zone, { replace: action.previous !== null });
         } else {
           if (action.previous) {
             await api.deleteRoute(action.previous);
@@ -276,7 +277,7 @@ export function createCfWorkers(deps = {}) {
     const { cloudflare } = definitions;
     const api = makeApi(env);
     const memory = await load(storage);
-    const { state } = await readWorkers(api, cloudflare, memory);
+    const { state, zones } = await readWorkers(api, cloudflare, memory);
     const { actions, removals } = planWorkerCleanup(cloudflare, state, memory);
     const problem = removalProblem(cloudflare, removals);
     if (problem) return { moved: false, failed: true, lines: [`- ${problem}ので、消さなかった`] };
@@ -300,6 +301,10 @@ export function createCfWorkers(deps = {}) {
         else await api.deleteRoute(action.item);
         delete memory.placed[action.field][action.name];
       } else if (action.op === "delete") {
+        // 消す呼び出しは、付いているホスト名も一緒に消す。直前に、残っていないことをもう一度確かめる。
+        const [domains, routes] = await Promise.all([api.domains(), api.routes(zones)]);
+        const left = attachmentsOf({ domains, routes }, action.worker);
+        if (left.length > 0) throw new Error(`${left.join("、")} が付いているので、消さなかった`);
         await api.deleteWorker(action.worker);
         forgetWorker(memory, cloudflare, action.worker);
       }

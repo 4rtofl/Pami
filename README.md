@@ -71,7 +71,7 @@ node --test             # テストを走らせる
 node tools/cloudflare-plan.mjs # Cloudflare の今の状態と定義を比べる（読み取りのトークンが要る）
 ```
 
-Worker は、`main` に変更が入ると、Cloudflare の Workers Builds が自動でデプロイします。メールのための4つの Worker を、それぞれこのリポジトリの `main` につないであります。PamiBot と自動設定の Worker は、まだつないでいないので、手元からデプロイします。ビルドが走るのは、`worker/` か `tools/` の下が変わったときだけです。`main` 以外のブランチは、ビルドしません。Pull Request のコードを、デプロイ用の鍵がある場所で動かさないためです。
+Worker は、`main` に変更が入ると、Cloudflare の Workers Builds が自動でデプロイします。自動設定の Worker（`pami-autoconfig`）を除く9つの Worker を、それぞれこのリポジトリの `main` につないであります。自動設定の Worker は、まだつないでいないので、手元からデプロイします。ビルドが走るのは、`worker/` か `tools/` の下が変わったときだけです。`main` 以外のブランチは、ビルドしません。Pull Request のコードを、デプロイ用の鍵がある場所で動かさないためです。
 
 このために、Cloudflare の GitHub App（Cloudflare Workers and Pages）を、このリポジトリに入れています。この App は、このリポジトリのコードと設定を書き換える権限を持ちます。
 
