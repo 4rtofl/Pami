@@ -289,7 +289,10 @@ export function createCfWorkers(deps = {}) {
         const { tag, tokenUuid } = action.placed;
         // 前の試みで、接続だけが外れていることがある。
         if (await builds.buildExists(tag)) await builds.disconnectBuild(tag);
-        await builds.deleteBuildToken(tokenUuid);
+        // 登録がもうなければ、消せたものとして扱う。そうしないと、Worker をいつまでも消せない。
+        await builds.deleteBuildToken(tokenUuid).catch((error) => {
+          if (error.status !== 404) throw error;
+        });
         delete memory.placed.builds[action.worker];
       } else if (action.op === "delete-secret") {
         await api.deleteSecret(action.worker, action.secret);
@@ -301,6 +304,8 @@ export function createCfWorkers(deps = {}) {
         else await api.deleteRoute(action.item);
         delete memory.placed[action.field][action.name];
       } else if (action.op === "delete") {
+        // 消すと、覚えたことも忘れる。外せていないまま消すと、ビルド用のトークンの登録を、二度と消せない。
+        if (memory.placed.builds[action.worker]) throw new Error("Workers Builds から外せていないので、消さなかった");
         // 消す呼び出しは、付いているホスト名も一緒に消す。直前に、残っていないことをもう一度確かめる。
         const [domains, routes] = await Promise.all([api.domains(), api.routes(zones)]);
         const left = attachmentsOf({ domains, routes }, action.worker);

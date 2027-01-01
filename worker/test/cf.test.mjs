@@ -322,6 +322,38 @@ test("消す: ホスト名を付け替えられなかったか、外せなかっ
   }
 });
 
+test("消す: Workers Builds から外せなければ、Worker を消さない。次の反映で、外すところからやり直す", async () => {
+  const removed = { foo: { owners: ["alice"], repository: { id: 42, name: "4rtofl/foo" }, removed: { workers: ["foo"] } } };
+  // 接続を外すところで失敗する場合と、接続は外れて、登録を消すところで失敗する場合。
+  for (const [broken, connections] of [["DELETE /builds/workers", 1], ["DELETE /builds/tokens", 0]]) {
+    const context = setup(build());
+    await context.run();
+    const { api } = context;
+    context.merge(removed);
+    api.broken.add(broken);
+    assert.deepEqual(await context.run(), { delaySeconds: 300 });
+    assert.ok(api.workers.has("foo"));
+    assert.deepEqual([api.builds.size, api.buildTokens.length], [connections, 1]);
+    assert.ok(summary(context).includes("Worker foo を消す: 失敗した（Workers Builds から外せていないので、消さなかった）"));
+    assert.deepEqual((await context.workers.placed(context.storage)).builds, ["foo"]);
+    api.broken.clear();
+    assert.equal(await context.run(), "ack");
+    assert.deepEqual([api.workers.size, api.builds.size, api.buildTokens.length, api.tokens.length], [0, 0, 0, 0]);
+    assert.deepEqual((await context.workers.placed(context.storage)).builds, []);
+    assert.equal(context.last(CLOUDFLARE_NAME).conclusion, "success");
+  }
+});
+
+test("消す: ビルド用のトークンの登録が、もうなくても、Worker を消せる", async () => {
+  const context = setup(build());
+  await context.run();
+  context.api.buildTokens.length = 0;
+  context.merge({ foo: { owners: ["alice"], removed: { workers: ["foo"] } } });
+  await context.run();
+  assert.equal(context.api.workers.size, 0);
+  assert.equal(context.last(CLOUDFLARE_NAME).conclusion, "success");
+});
+
 test("main が先に進んでいたら、書き込む側は何もしない", async () => {
   const context = setup({ foo: { owners: ["alice"], d1: ["foo-db"], workers: { foo: {} } } });
   assert.equal((await context.data.reflect(context.dataEnv, "old")).moved, true);
