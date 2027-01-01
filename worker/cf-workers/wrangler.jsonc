@@ -18,8 +18,8 @@
       "KEY_TO_PAMI_CF_ACCOUNT"
     ]
   },
-  // plan のあいだは、することの一覧を書くだけで、Cloudflare を書き換えない。申請も受け付けない。書き換えるのは、apply のときだけ。
-  "vars": { "CLOUDFLARE_MODE": "plan" },
+  // Cloudflare を書き換え、申請を受け付けるのは、apply のときだけ。plan にすると、することの一覧を書くだけになる。
+  "vars": { "CLOUDFLARE_MODE": "apply" },
   "services": [
     { "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare" },
     { "binding": "ACCOUNT", "service": "pami-cf-account", "entrypoint": "Tokens" }
