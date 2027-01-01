@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { CloudflareApi } from "../lib/cloudflare/api.mjs";
-import { KINDS, namesOf, tokenSecrets } from "../lib/cloudflare/definitions.mjs";
+import { namesOf, tokenSecrets } from "../lib/cloudflare/definitions.mjs";
 import { stateFromInventory } from "../lib/cloudflare/inventory.mjs";
 import { overview } from "../lib/cloudflare/overview.mjs";
-import { desiredTokens, fixedTags, normalizeBindings } from "../lib/cloudflare/plan.mjs";
+import { desiredTokens, emptyMemory, fixedTags, normalizeBindings, planData, planWorkerCleanup, planWorkers } from "../lib/cloudflare/plan.mjs";
 import { loadRepo } from "../lib/files.mjs";
 import { loadDefinitions } from "../lib/repo.mjs";
 import { cloudflareFiles, defaultFiles, makeRepo } from "./helpers.mjs";
@@ -49,25 +49,37 @@ function inventoryOf(cloudflare) {
   };
 }
 
-test("取り込んだ定義: 定義のとおりの状態と比べると、することも、知らせることもない", () => {
+// 今の定義に書いてあるプロジェクトが変わっても、いつも成り立つことだけを確かめる。
+test("今の定義: 定義のとおりの状態と比べると、作るもの、消すもの、付け替えるもの、知らせることがない", () => {
   const { errors, model } = loadRepo(ROOT);
   assert.deepEqual(errors, []);
-  const result = overview(model.cloudflare, stateFromInventory(inventoryOf(model.cloudflare)));
-  assert.deepEqual(result.actions, []);
-  assert.deepEqual(result.notices, []);
-  // タグは、初めての反映で付ける。守るプロジェクトには付けない。
-  assert.equal(result.tags.some((line) => line.includes("Worker pami")), false);
+  const { cloudflare } = model;
+  const state = stateFromInventory(inventoryOf(cloudflare));
+  assert.deepEqual(overview(cloudflare, state).notices, []);
+  assert.deepEqual(planData(cloudflare, state), { create: [], remove: [] });
+  assert.deepEqual(planWorkerCleanup(cloudflare, state, emptyMemory()), { actions: [], removals: [] });
+  // 残ってよいのは、タグと、覚えていることがないために出る操作だけ。作る（create）と、付ける（attach）は、出ない。
+  const { actions } = planWorkers(cloudflare, state, emptyMemory());
+  const allowed = ["ask-secret", "ask-view", "build", "r2-token", "remember-secret", "tags"];
+  assert.deepEqual(actions.filter((action) => !allowed.includes(action.op)), []);
+  // すでに入っているシークレットは、世代番号を増やすまで、入力を求めない。
+  assert.deepEqual(actions.filter((action) => action.op === "ask-secret" && action.generation === 1), []);
 });
 
-test("取り込んだ定義: 消すものも、つなぎ直すものも、発行するトークンもない", () => {
+test("今の定義: 守るプロジェクトは pami だけで、リソースがあってもなくても、書き換えない", () => {
   const { cloudflare } = loadRepo(ROOT).model;
   assert.deepEqual(cloudflare.account.protected, ["pami"]);
-  assert.equal(desiredTokens(cloudflare).size, 0);
-  for (const project of Object.values(cloudflare.projects)) {
-    assert.equal(project.owners, "all");
-    for (const kind of KINDS) assert.deepEqual(project.removed[kind], []);
-    for (const worker of Object.values(project.workers)) assert.equal(worker.build, null);
+  const { pami } = cloudflare.projects;
+  assert.ok(Object.keys(pami.workers).length > 0);
+  const inventory = inventoryOf(cloudflare);
+  const nothing = { ...inventory, d1: [], kv: [], queues: [], r2: [], vectorize: [], workers: {}, custom_domains: [], routes: [] };
+  for (const state of [stateFromInventory(inventory), stateFromInventory(nothing)]) {
+    const data = planData(cloudflare, state);
+    for (const { kind, name } of [...data.create, ...data.remove]) assert.equal(namesOf(pami, kind).includes(name), false, name);
+    const actions = [...planWorkers(cloudflare, state, emptyMemory()).actions, ...planWorkerCleanup(cloudflare, state, emptyMemory()).actions];
+    for (const { op, worker } of actions) assert.equal(Object.hasOwn(pami.workers, worker), false, `${op} ${worker}`);
   }
+  for (const [name, token] of desiredTokens(cloudflare)) assert.notEqual(token.project, "pami", name);
 });
 
 test("一覧: 足りないもの、消すもの、定義にないものを出す", () => {
