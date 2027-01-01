@@ -3,13 +3,15 @@
 // - GitHub の Webhook を受ける。届いたものは、キューに入れてすぐに返す。
 // - キューから取り出して、Pull Request を検査し、結果をチェックとして返す。
 // - 反映の Worker と登録用の Worker に頼まれて、main の定義を読み、結果を GitHub に書く。
+//   メールの Worker と、Cloudflare の Worker では、入り口を分ける。
 //
 // 持つ鍵は、GitHub App の鍵と、Webhook の鍵だけ。エックスサーバーの鍵は持たない。
 // GitHub に書くもの（チェックの結果と Issue）には、用途の名前だけを書く。
 
 import { approverNames, missingApprovals } from "../../tools/lib/levels.mjs";
+import { isCloudflarePath, projectPath } from "../../tools/lib/cloudflare/definitions.mjs";
 import { checkReport } from "../../tools/lib/report.mjs";
-import { GitHub, verifySignature } from "./github.mjs";
+import { COMMITS_PER_PAGE, GitHub, verifySignature } from "./github.mjs";
 
 export const BRANCH = "main";
 export const CHECK_NAME = "Pami の検査";
@@ -21,6 +23,12 @@ const REPORT_NAMES = { mail: SYNC_NAME, register: REGISTER_NAME };
 // 申請者を調べられるファイル。
 const APPLICANT_PATHS = ["mail/admin.json"];
 export const ISSUE_TITLE = "メールの照合で、知らせることが見つかりました";
+export const CLOUDFLARE_NAME = "Cloudflare の反映";
+export const CLOUDFLARE_CHECK_NAME = "Cloudflare の照合";
+const CLOUDFLARE_REPORT_NAMES = { apply: CLOUDFLARE_NAME, check: CLOUDFLARE_CHECK_NAME };
+export const CLOUDFLARE_ISSUE_TITLE = "Cloudflare の照合で、知らせることが見つかりました";
+// 申請者を調べるときに、さかのぼるコミットの一覧のページの数。
+const MAX_COMMIT_PAGES = 10;
 // wrangler.jsonc の max_retries（2）に 1 を足した数。最後の試みかどうかを知るために使う。
 export const MAX_ATTEMPTS = 3;
 const PULL_ACTIONS = ["opened", "reopened", "synchronize", "edited", "ready_for_review"];
@@ -29,7 +37,7 @@ const CONCLUSIONS = ["success", "failure", "neutral"];
 
 const text = (body, status) => new Response(body, { status });
 
-// Webhook の内容から、キューに入れる仕事を決める。queue は、入れるキューの名前（JOBS か MAIL）。
+// Webhook の内容から、キューに入れる仕事を決める。queue は、入れるキューのバインディングの名前。
 export function jobsFor(event, payload) {
   if (event === "pull_request") {
     if (!PULL_ACTIONS.includes(payload.action)) return [];
@@ -49,6 +57,7 @@ export function jobsFor(event, payload) {
       { queue: "MAIL", body: { type: "apply" } },
       { queue: "REGISTER", body: { type: "sync" } },
       { queue: "JOBS", body: { type: "recheck" } },
+      { queue: "CLOUDFLARE", body: { type: "apply" } },
     ];
   }
   return [];
@@ -119,7 +128,7 @@ export function createGateway(deps = {}) {
       if (missing.length === 0) {
         await postApproval("success", judgement.level === 0 ? "承認は要らない" : "承認がそろった", lines);
       } else {
-        if (lacking === "neutral") lines.push("", "今は構築中なので、承認を必須にしていない。");
+        if (lacking === "neutral") lines.push("", "今は、承認を必須にしていない（maintain）。");
         await postApproval(lacking, "承認が足りない", lines);
       }
     } catch (error) {
@@ -132,12 +141,75 @@ export function createGateway(deps = {}) {
 
   async function run(job, env, attempts) {
     const github = makeGitHub(env);
-    if (job?.type === "check") return runCheck(github, env, job.number, attempts);
+    // 番号は、API のパスに入る。整数でないものは、下で捨てる。
+    if (job?.type === "check" && Number.isSafeInteger(job.number) && job.number > 0) return runCheck(github, env, job.number, attempts);
     if (job?.type === "recheck") {
       for (const number of await github.openPulls(BRANCH)) await env.JOBS.send({ type: "check", number });
       return;
     }
-    console.error("知らない種類の仕事なので、捨てた。");
+    console.error("知らない形の仕事なので、捨てた。");
+  }
+
+  async function mainFiles(env) {
+    const github = makeGitHub(env);
+    const sha = await github.branchHead(BRANCH);
+    return { sha, files: [...(await github.definitionFiles(sha))] };
+  }
+
+  // main のファイルで、値を generation にした Pull Request を出した人の、GitHub のアカウントの ID を返す。
+  // read は、ファイルの中身（JSON）から、その値を読む関数。
+  // Pull Request を通っていない変更と、たどりきれない変更は、申請者なしとして扱う。
+  async function findApplicant(github, path, read, generation) {
+    const valueAt = async (sha) => {
+      let content;
+      try {
+        content = await github.fileAt(sha, path);
+      } catch (error) {
+        // そのコミットで、ファイルが消されている。ほかの誤りのときは、途中で決めずに、やり直す。
+        if (error.status === 404) return undefined;
+        throw error;
+      }
+      try {
+        return read(JSON.parse(content));
+      } catch {
+        return undefined;
+      }
+    };
+    // 新しい順にさかのぼり、値が generation になった最初のコミットを探す。
+    let found = null;
+    let done = false;
+    for (let page = 1; !done; page += 1) {
+      if (page > MAX_COMMIT_PAGES) return null;
+      const commits = await github.commitsFor(BRANCH, path, page);
+      for (const commit of commits) {
+        if ((await valueAt(commit.sha)) !== generation) {
+          done = true;
+          break;
+        }
+        found = commit.sha;
+      }
+      if (commits.length < COMMITS_PER_PAGE) done = true;
+    }
+    if (found === null) return null;
+    const pull = (await github.pullsOf(found)).find((item) => item.merged_at && item.base?.ref === BRANCH);
+    const githubId = pull?.user?.id;
+    return Number.isInteger(githubId) ? { githubId } : null;
+  }
+
+  // 結果を GitHub に書く。check があれば main のコミットにチェックを付け、issue があれば Issue に書く。
+  async function writeReport(env, result, name, issueTitle) {
+    const github = makeGitHub(env);
+    const check = result?.check;
+    if (check && name && CONCLUSIONS.includes(check.conclusion)) {
+      await github.createCheckRun({
+        name,
+        sha: String(result.sha),
+        conclusion: check.conclusion,
+        title: String(check.title),
+        summary: String(check.summary),
+      });
+    }
+    if (result?.issue) await github.notify(issueTitle, String(result.issue));
   }
 
   return {
@@ -183,52 +255,37 @@ export function createGateway(deps = {}) {
     // ここから下は、反映の Worker と登録用の Worker だけが呼ぶ。
 
     // main の今の定義を返す。files は、パスと中身の組の配列。
+    // メールの Worker に渡すので、Cloudflare の定義は除く。Cloudflare の定義の誤りで、メールの反映を止めないため。
     async definitions(env) {
-      const github = makeGitHub(env);
-      const sha = await github.branchHead(BRANCH);
-      return { sha, files: [...(await github.definitionFiles(sha))] };
+      const { sha, files } = await mainFiles(env);
+      return { sha, files: files.filter(([path]) => !isCloudflarePath(path)) };
     },
 
     // main で、あるファイルの世代番号を generation にした Pull Request を出した人を返す。
-    // 返すのは、GitHub のアカウントの ID。Pull Request を通っていない変更は、申請者なしとして扱う。
     async applicant(env, request) {
       const path = request?.path;
       const generation = request?.generation;
       if (!APPLICANT_PATHS.includes(path) || !Number.isInteger(generation)) return null;
-      const github = makeGitHub(env);
-      // 新しい順にさかのぼり、世代番号がその値になった最初のコミットを探す。
-      let found = null;
-      for (const commit of await github.commitsFor(BRANCH, path)) {
-        let value = null;
-        try {
-          value = JSON.parse(await github.fileAt(commit.sha, path)).password_generation;
-        } catch {
-          value = null;
-        }
-        if (value !== generation) break;
-        found = commit.sha;
-      }
-      if (found === null) return null;
-      const pull = (await github.pullsOf(found)).find((item) => item.merged_at && item.base?.ref === BRANCH);
-      const githubId = pull?.user?.id;
-      return Number.isInteger(githubId) ? { githubId } : null;
+      return findApplicant(makeGitHub(env), path, (value) => value.password_generation, generation);
     },
 
-    // 結果を GitHub に書く。check があれば main のコミットにチェックを付け、issue があれば Issue に書く。
-    async report(env, result) {
-      const github = makeGitHub(env);
-      const check = result?.check;
-      const name = REPORT_NAMES[check?.kind ?? "mail"];
-      if (check && name && CONCLUSIONS.includes(check.conclusion)) {
-        await github.createCheckRun({
-          name,
-          sha: String(result.sha),
-          conclusion: check.conclusion,
-          title: String(check.title),
-          summary: String(check.summary),
-        });
-      }
-      if (result?.issue) await github.notify(ISSUE_TITLE, String(result.issue));
+    report: (env, result) => writeReport(env, result, REPORT_NAMES[result?.check?.kind ?? "mail"], ISSUE_TITLE),
+
+    // ここから下は、Cloudflare の Worker だけが呼ぶ。
+
+    // main の今の定義を、すべて返す。
+    cloudflareDefinitions: (env) => mainFiles(env),
+
+    // Worker のシークレットの世代番号を generation にした Pull Request を出した人を返す。
+    async cloudflareApplicant(env, request) {
+      const { project, worker, secret, generation } = request ?? {};
+      if (![project, worker, secret].every((name) => typeof name === "string") || !/^[a-z0-9-]+$/.test(project)) return null;
+      if (!Number.isInteger(generation)) return null;
+      const read = (value) => value.workers[worker].secrets[secret];
+      return findApplicant(makeGitHub(env), projectPath(project), read, generation);
     },
+
+    cloudflareReport: (env, result) =>
+      writeReport(env, result, CLOUDFLARE_REPORT_NAMES[result?.check?.kind], CLOUDFLARE_ISSUE_TITLE),
   };
 }

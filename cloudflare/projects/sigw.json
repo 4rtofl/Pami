@@ -1,0 +1,22 @@
+{
+  "d1": [
+    "sigw"
+  ],
+  "lends": {
+    "workers/sigw": [
+      "bobert"
+    ]
+  },
+  "owners": [
+    "4rna-y"
+  ],
+  "workers": {
+    "sigw": {
+      "secrets": {
+        "DISCORD_CLIENT_SECRET": 1,
+        "GITHUB_APP_PRIVATE_KEY": 1,
+        "KEY_ENCRYPTION_SECRET": 1
+      }
+    }
+  }
+}

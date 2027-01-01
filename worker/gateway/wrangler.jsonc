@@ -8,18 +8,32 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": true },
+  // Worker どうしの呼び出しを確かめる鍵の名前。値は、シークレットに置く。1 つでもなければ、デプロイは失敗する。
+  "secrets": {
+    "required": [
+      "KEY_FROM_PAMI_CF",
+      "KEY_FROM_PAMI_CF_ACCOUNT",
+      "KEY_FROM_PAMI_CF_DATA",
+      "KEY_FROM_PAMI_CF_WORKERS",
+      "KEY_FROM_PAMI_MAIL",
+      "KEY_FROM_PAMI_MAIL_REGISTER"
+    ]
+  },
   "vars": {
     // Webhook を受け付けるリポジトリ。ほかのリポジトリからの知らせは捨てる。
     "GITHUB_REPOSITORY": "4rtofl/Pami",
-    // 承認が足りないときの扱い。"report" は表示だけ、"enforce" はチェックを失敗にする。
-    // 構築中は "report" にしておく。承認を必須にするときは "enforce" に変える。
-    "APPROVAL_MODE": "report"
+    // 承認が足りないときの扱い。"maintain" は、構築や保守のあいだ、承認を必須にしないモードで、
+    // 足りない承認を表示するだけにする。"enforce" は、チェックを失敗にする。
+    // 今は "enforce" で、承認を必須にしている。このファイルを変える Pull Request は、レベル3である。
+    "APPROVAL_MODE": "enforce"
   },
   "queues": {
     "producers": [
       { "binding": "JOBS", "queue": "pami-jobs" },
       { "binding": "MAIL", "queue": "pami-mail" },
-      { "binding": "REGISTER", "queue": "pami-register" }
+      { "binding": "REGISTER", "queue": "pami-register" },
+      // Cloudflare の反映の進行役（pami-cf）への合図。このキューは、先に作っておく。
+      { "binding": "CLOUDFLARE", "queue": "pami-cf" }
     ],
     "consumers": [{ "queue": "pami-jobs", "max_batch_size": 1, "max_retries": 2 }]
   }

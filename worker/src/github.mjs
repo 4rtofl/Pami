@@ -4,6 +4,7 @@
 import { isDefinitionPath } from "../../tools/lib/repo.mjs";
 
 const API = "https://api.github.com";
+export const COMMITS_PER_PAGE = 30;
 const encoder = new TextEncoder();
 
 function base64url(bytes) {
@@ -161,9 +162,10 @@ export class GitHub {
     return reviews;
   }
 
-  // あるファイルを変えたコミット。新しい順に並ぶ。
-  commitsFor(branch, path) {
-    return this.api("コミットの一覧の取得", "GET", `/commits?sha=${branch}&path=${encodeURIComponent(path)}&per_page=30`);
+  // あるファイルを変えたコミット。新しい順に並ぶ。1 ページは COMMITS_PER_PAGE 件。
+  commitsFor(branch, path, page = 1) {
+    const query = `sha=${branch}&path=${encodeURIComponent(path)}&per_page=${COMMITS_PER_PAGE}&page=${page}`;
+    return this.api("コミットの一覧の取得", "GET", `/commits?${query}`);
   }
 
   // あるコミットの時点の、ファイルの中身。ふつうのファイルでなければ null。

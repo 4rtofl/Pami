@@ -1,0 +1,36 @@
+// Worker を書く Worker（pami-cf-workers）の設定。
+// Worker とルートを書く鍵と、ビルドの設定を書く管理者のトークンを持つ。外からの接続は受けない。
+// アカウントの ID と、シークレットの値は、ここに書かない。
+{
+  "name": "pami-cf-workers",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // Worker どうしの呼び出しを確かめる鍵の名前。値は、シークレットに置く。1 つでもなければ、デプロイは失敗する。
+  "secrets": {
+    "required": [
+      "KEY_FROM_PAMI_BOT",
+      "KEY_FROM_PAMI_CF",
+      "KEY_SELF",
+      "KEY_TO_PAMI",
+      "KEY_TO_PAMI_CF_ACCOUNT"
+    ]
+  },
+  // Cloudflare を書き換え、申請を受け付けるのは、apply のときだけ。plan にすると、することの一覧を書くだけになる。
+  "vars": { "CLOUDFLARE_MODE": "apply" },
+  "services": [
+    { "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare" },
+    { "binding": "ACCOUNT", "service": "pami-cf-account", "entrypoint": "Tokens" }
+  ],
+  // この仕組みが入れたものの名前と、処理した世代番号と、受け付けた申請を置く。値は置かない。
+  "durable_objects": {
+    "bindings": [{ "name": "MANAGER", "class_name": "Manager" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Manager"] }],
+  "queues": {
+    // 受け付けた申請を、PamiBot に知らせる。
+    "producers": [{ "binding": "NOTICES", "queue": "pami-bot" }]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "d1": [
+    "stock-mcp"
+  ],
+  "owners": [
+    "4rna-y"
+  ],
+  "workers": {
+    "stock-mcp": {
+      "secrets": {
+        "ALLOWED_DISCORD_IDS": 1,
+        "DISCORD_CLIENT_SECRET": 1,
+        "SESSION_SECRET": 1
+      }
+    }
+  }
+}

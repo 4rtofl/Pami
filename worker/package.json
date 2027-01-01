@@ -8,7 +8,11 @@
     "deploy:mail": "wrangler deploy --config mail/wrangler.jsonc",
     "deploy:register": "wrangler deploy --config register/wrangler.jsonc",
     "deploy:bot": "wrangler deploy --config bot/wrangler.jsonc",
-    "deploy:autoconfig": "wrangler deploy --config autoconfig/wrangler.jsonc"
+    "deploy:autoconfig": "wrangler deploy --config autoconfig/wrangler.jsonc",
+    "deploy:cf-account": "wrangler deploy --config cf-account/wrangler.jsonc",
+    "deploy:cf-data": "wrangler deploy --config cf-data/wrangler.jsonc",
+    "deploy:cf-workers": "wrangler deploy --config cf-workers/wrangler.jsonc",
+    "deploy:cf": "wrangler deploy --config cf/wrangler.jsonc"
   },
   "devDependencies": {
     "wrangler": "4.177.0"

@@ -35,7 +35,23 @@ export function checkReport({ head, before, rules = before, changedPaths, applic
     }
   }
 
-  const { operations, errors } = diffOperations(beforeModel, after.model);
+  // 判定に使う規則とメンバーの一覧は、main のもの。読めなければ、すべてレベル3にする。
+  let levels = { default: 3, rules: [] };
+  let members = [];
+  let main = null;
+  if (rules && rules.has("members.json")) {
+    const loaded = loadDefinitions(rules);
+    if (loaded.errors.length === 0) {
+      levels = loaded.model.levels;
+      members = loaded.model.members;
+      main = loaded.model;
+    }
+  }
+
+  // 誰が出せるかを決めた変更は、申請者が分かるときだけ確かめる。
+  const people = main ? members : (beforeModel ?? after.model).members;
+  const applicant = applicantId ? (people.find((member) => member.github_id === Number(applicantId))?.name ?? null) : undefined;
+  const { operations, errors } = diffOperations(beforeModel, after.model, { applicant, main });
   if (errors.length > 0) {
     say("### 変更の検査: 失敗");
     say();
@@ -43,20 +59,9 @@ export function checkReport({ head, before, rules = before, changedPaths, applic
     return { ok: false, title: "変更に誤りがある", lines };
   }
 
-  // 判定に使う規則とメンバーの一覧は、main のもの。読めなければ、すべてレベル3にする。
-  let levels = { default: 3, rules: [] };
-  let members = [];
-  if (rules && rules.has("members.json")) {
-    const loaded = loadDefinitions(rules);
-    if (loaded.errors.length === 0) {
-      levels = loaded.model.levels;
-      members = loaded.model.members;
-    }
-  }
-
   let judgement = null;
   if (changedPaths && applicantId) {
-    judgement = judge(changedPaths, Number(applicantId), levels, members);
+    judgement = judge(changedPaths, Number(applicantId), levels, members, { main: rules, head });
     const approvers = [];
     if (judgement.level === 3) approvers.push("申請者以外の全員");
     if (judgement.level < 3 && judgement.owners.length > 0) approvers.push(...judgement.owners);

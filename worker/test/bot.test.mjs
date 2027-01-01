@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { COMMANDS, SETUP_PROMPT, createBot, requestMessage, settingsLines, setupMessage } from "../src/bot.mjs";
 import { verifyDiscordSignature } from "../src/discord.mjs";
 import { APPLICATION_ID, BOT_TOKEN, FakeDiscord } from "./fake-discord.mjs";
+import { guarded, keyFor } from "./keys.mjs";
 
 const hex = (bytes) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 const KEYS = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
@@ -26,10 +27,10 @@ async function signed(interaction, { timestamp = "1700000000", tamper = false } 
 }
 
 // にせの Discord と、にせの登録用の Worker をつないだ PamiBot を作る。
-function setup({ pending = {}, serverName } = {}) {
+function setup({ pending = {}, serverName, cloudflare, overdue = false } = {}) {
   const discord = new FakeDiscord();
   const calls = [];
-  const register = {
+  const register = guarded(keyFor("pami-bot", "pami-mail-register"), {
     pending: async (githubId) => {
       calls.push(["pending", githubId]);
       return pending[githubId] ?? [];
@@ -42,13 +43,17 @@ function setup({ pending = {}, serverName } = {}) {
       calls.push(["issue", githubId]);
       return { ok: true, password: ISSUED, expiresAt: 1_700_000_900_000 };
     },
-  };
+    adminOverdue: async () => overdue,
+  });
   const env = {
     DISCORD_PUBLIC_KEY: PUBLIC_KEY,
     DISCORD_APPLICATION_ID: APPLICATION_ID,
     DISCORD_BOT_TOKEN: BOT_TOKEN,
     MEMBER_DISCORD_IDS: MEMBERS,
     REGISTER: register,
+    KEY_TO_PAMI_MAIL_REGISTER: keyFor("pami-bot", "pami-mail-register"),
+    KEY_TO_PAMI_CF_WORKERS: keyFor("pami-bot", "pami-cf-workers"),
+    ...(cloudflare ? { CLOUDFLARE: guarded(keyFor("pami-bot", "pami-cf-workers"), cloudflare(calls)) } : {}),
     ...(serverName === undefined ? {} : { MAIL_SERVER_NAME: serverName }),
   };
   const waiting = [];
@@ -232,7 +237,7 @@ test("知らせ: DM を受け取らない設定のメンバーには、やり直
 });
 
 test("知らせ: 失効できないことを、対応表の全員に DM で知らせる。文面は決まったものだけ", async () => {
-  const context = setup();
+  const context = setup({ overdue: true });
   context.discord.refuse.set("111", 50007);
   await context.bot.handle({ type: "alert", kind: "admin-expire", text: "任意の文面" }, context.env);
   assert.deepEqual(context.discord.dms.map((dm) => dm.userId), ["222"]);
@@ -240,6 +245,12 @@ test("知らせ: 失効できないことを、対応表の全員に DM で知�
   assert.ok(!JSON.stringify(context.discord.dms).includes("任意の文面"));
   await context.bot.handle({ type: "alert", kind: "toString" }, context.env);
   assert.equal(context.discord.dms.length, 1);
+});
+
+test("知らせ: 失効が遅れていないのに届いた合図では、誰にも知らせない", async () => {
+  const context = setup();
+  assert.equal(await context.bot.handle({ type: "alert", kind: "admin-expire" }, context.env), false);
+  assert.deepEqual(context.discord.dms, []);
 });
 
 test("準備: コマンドを登録する。鍵がなければ、何もしない", async () => {
@@ -352,4 +363,113 @@ test("設定: /pami の返事、申請の DM、admin のパスワードの返事
   assert.deepEqual(context.discord.dms[0].message, requestMessage([setRequest]));
   await context.send(inDm("111", click("pami:issue")));
   assert.ok(!JSON.stringify([some, context.discord.dms, context.discord.edits]).includes(SERVER));
+});
+
+// にせの、Worker を書く Worker。
+const VALUE = "secret-value-line-1\nsecret-value-line-2";
+const TOKEN = "view-token-value";
+const secretRequest = { id: "r1", kind: "secret", worker: "foo", secret: "API_KEY", expiresAt: 1_700_086_400_000 };
+const viewRequest = { id: "r2", kind: "view", worker: "foo", expiresAt: 1_700_086_400_000 };
+const cloudflareWith = (requests, change = {}) => (calls) => ({
+  pending: async (githubId) => (githubId === 2 ? requests : []),
+  submitSecret: async (...args) => (calls.push(["secret", ...args]), { ok: true, worker: "foo", secret: "API_KEY" }),
+  issueView: async (...args) => (calls.push(["view", ...args]), { ok: true, worker: "foo", value: TOKEN, expiresAt: 1_700_086_400_000, leftover: false }),
+  ...change,
+});
+const submitValue = (id, value) => ({
+  type: 5,
+  data: { custom_id: `pami:cf-value:${id}`, components: [{ type: 18, component: { type: 4, custom_id: "value", value } }] },
+});
+
+test("Cloudflare: /pami に、メールの申請と並べて出す", async () => {
+  const { send } = setup({ pending: { 2: [setRequest] }, cloudflare: cloudflareWith([secretRequest, viewRequest]) });
+  const { body } = await send(inGuild("222", command));
+  assert.equal(body.data.flags, 64);
+  assert.ok(body.data.content.includes("Worker `foo` のシークレット `API_KEY` の入力"));
+  assert.ok(body.data.content.includes("Worker `foo` の閲覧用のトークンの発行"));
+  assert.deepEqual(body.data.components[0].components.map((button) => button.custom_id), ["pami:set", "pami:cf-secret:r1", "pami:cf-view:r2"]);
+});
+
+test("Cloudflare: 読めなくても、メールの申請は使える", async () => {
+  const cloudflare = cloudflareWith([], { pending: async () => { throw new Error("down"); } });
+  const withMail = await setup({ pending: { 2: [setRequest] }, cloudflare }).send(inGuild("222", command));
+  assert.equal(withMail.body.data.components[0].components[0].custom_id, "pami:set");
+  assert.ok(withMail.body.data.content.includes("Cloudflare の申請は、読めませんでした"));
+  const alone = await setup({ cloudflare }).send(inGuild("222", command));
+  assert.ok(alone.body.data.content.includes("読めませんでした"));
+});
+
+test("Cloudflare: 申請が多いときも、Discord の上限に収める", () => {
+  const long = Array.from({ length: 13 }, (_, i) => ({ ...secretRequest, id: crypto.randomUUID(), worker: "w".repeat(63), secret: `S${i}_${"X".repeat(200)}` }));
+  const message = requestMessage([setRequest, issueRequest], long);
+  assert.ok(message.content.length <= 2000, String(message.content.length));
+  assert.ok(message.content.includes("ほかに 3 件"));
+  assert.equal(message.components.flatMap((row) => row.components).length, 12);
+  for (const row of message.components) {
+    assert.ok(row.components.length <= 5);
+    for (const button of row.components) assert.ok(button.label.length <= 80 && button.custom_id.length <= 100);
+  }
+});
+
+test("Cloudflare: シークレットの入力の画面は、複数行で、4000 文字まで", async () => {
+  const { send } = setup({ cloudflare: cloudflareWith([{ ...secretRequest, worker: "w".repeat(63), secret: "S".repeat(200) }]) });
+  const { body } = await send(inDm("222", click("pami:cf-secret:r1")));
+  assert.equal(body.type, 9);
+  assert.equal(body.data.custom_id, "pami:cf-value:r1");
+  const [field] = body.data.components;
+  assert.deepEqual([field.component.style, field.component.max_length], [2, 4000]);
+  assert.ok(field.description.length <= 100);
+});
+
+test("Cloudflare: 申請がなければ、入力の画面を開かない", async () => {
+  const { send } = setup({ cloudflare: cloudflareWith([secretRequest]) });
+  for (const [id, custom] of [["222", "pami:cf-secret:other"], ["111", "pami:cf-secret:r1"]]) {
+    const { body } = await send(inDm(id, click(custom)));
+    assert.equal(body.type, 4);
+    assert.ok(body.data.content.includes("ありません"));
+  }
+});
+
+test("Cloudflare: 入力された値を、そのまま渡す。返事には書かない", async () => {
+  const { send, calls, discord } = setup({ cloudflare: cloudflareWith([secretRequest]) });
+  const { body } = await send(inDm("222", submitValue("r1", VALUE)));
+  assert.deepEqual(body, { type: 5, data: { flags: 64 } });
+  assert.deepEqual(calls, [["secret", 2, "r1", VALUE]]);
+  assert.ok(discord.edits[0].message.content.includes("登録しました"));
+  assert.equal(JSON.stringify([discord.edits, discord.dms]).includes("secret-value"), false);
+});
+
+test("Cloudflare: 閲覧用のトークンは、本人にだけ見える返事で見せる。DM には書かない", async () => {
+  const { send, calls, discord } = setup({ cloudflare: cloudflareWith([viewRequest]) });
+  const { body } = await send(inDm("222", click("pami:cf-view:r2")));
+  assert.deepEqual(body, { type: 5, data: { flags: 64 } });
+  assert.deepEqual(calls, [["view", 2, "r2"]]);
+  assert.ok(discord.edits[0].message.content.includes(TOKEN));
+  assert.equal(discord.dms.length, 0);
+});
+
+test("Cloudflare: 断られたら、理由を見せる", async () => {
+  const refuse = async () => ({ ok: false, reason: "だめ" });
+  const { send, discord } = setup({ cloudflare: cloudflareWith([secretRequest, viewRequest], { submitSecret: refuse, issueView: refuse }) });
+  await send(inDm("222", submitValue("r1", VALUE)));
+  await send(inDm("222", click("pami:cf-view:r2")));
+  assert.deepEqual(discord.edits.map((edit) => edit.message.content), ["登録できませんでした。だめ", "発行できませんでした。だめ"]);
+});
+
+test("Cloudflare: つないでいなければ、使えない", async () => {
+  const { send } = setup();
+  for (const interaction of [click("pami:cf-secret:r1"), click("pami:cf-view:r1"), submitValue("r1", VALUE)]) {
+    assert.ok((await send(inDm("222", interaction))).body.data.content.includes("使えません"));
+  }
+});
+
+test("Cloudflare: 知らせてきた側の申請だけを、DM で送る", async () => {
+  const context = setup({ pending: { 2: [setRequest] }, cloudflare: cloudflareWith([secretRequest]) });
+  assert.equal(await context.bot.handle({ type: "request", source: "cloudflare", githubId: 2 }, context.env), false);
+  assert.equal(await context.bot.handle({ type: "request", githubId: 2 }, context.env), false);
+  const ids = context.discord.dms.map((dm) => dm.message.components[0].components.map((button) => button.custom_id));
+  assert.deepEqual(ids, [["pami:cf-secret:r1"], ["pami:set"]]);
+  // 申請がなければ、送らない。
+  assert.equal(await context.bot.handle({ type: "request", source: "cloudflare", githubId: 1 }, context.env), false);
+  assert.equal(context.discord.dms.length, 2);
 });

@@ -1,0 +1,10 @@
+{
+  "owners": [
+    "4rna-y"
+  ],
+  "removed": {
+    "workers": [
+      "probe"
+    ]
+  }
+}

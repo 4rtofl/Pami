@@ -8,6 +8,13 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
+  // Worker どうしの呼び出しを確かめる鍵の名前。値は、シークレットに置く。1 つでもなければ、デプロイは失敗する。
+  "secrets": {
+    "required": [
+      "KEY_TO_PAMI",
+      "KEY_TO_PAMI_DNS"
+    ]
+  },
   "triggers": {
     // 毎日 6 時 17 分（日本時間）に、定義とエックスサーバーを照合する。
     "crons": ["17 21 * * *"]

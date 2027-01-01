@@ -2,7 +2,7 @@
 
 4rtofl で使っている GitHub・Discord・Cloudflare・AWS・エックスサーバーの権限を、このリポジトリで管理します。
 
-> 現在は構築中です。メールのアドレスの反映と、承認の判定が動いています。
+> 現在は構築中です。メールのアドレスの反映と、承認の判定が動いています。承認は、必須にしています。
 
 ## 基本の考え方
 
@@ -11,7 +11,7 @@
 | レベル | 必要な承認 | 当てはまる操作 | 例 |
 |---|---|---|---|
 | 0 | なし。申請者がそのままマージできます | 申請者だけに関わる操作 | 自分の受信箱のパスワードの変更 |
-| 1 | そのリソースを使っているメンバー本人 | ほかのメンバーだけが使うリソースを変える操作 | ほかのメンバーに届くエイリアスの変更 |
+| 1 | そのリソースを使っているメンバー本人。複数いれば、申請者以外の全員 | ほかのメンバーが使うリソースを変える操作。全員で使う共有のリソースは除きます | ほかのメンバーに届くエイリアスの変更 |
 | 2 | 申請者以外のメンバーのうち、誰か1人 | 共有のリソースに関わる操作 | サブドメインの追加 |
 | 3 | 申請者以外のメンバー全員 | メンバー全員の同意が要る操作 | admin の受信箱のパスワードの発行 |
 
@@ -24,7 +24,7 @@
 ## 申請と承認
 
 - 変更は、このリポジトリへの Pull Request で申請します。`main` は Pull Request 経由でしか変更できません。
-- レベルと承認者は、変更したファイルのパスと申請者だけで、機械的に決まります。変更の意味は解釈しません。
+- レベルと承認者は、変更したファイルのパス、申請者、決まったファイルの持ち主の欄だけで、機械的に決まります。変更の意味は解釈しません。
 
 | 変更したファイル | 申請者 | レベル | 承認者 |
 |---|---|---|---|
@@ -36,12 +36,13 @@
 | 承認のレベルの文書、`main` の保護ルール、Worker のコード、そのほかのファイル | 誰でも | 3 | 申請者以外の全員 |
 
 - 定義ファイルは、リソースの種類ごとのフォルダーに置きます。レベルごとのフォルダーには分けません。ファイルごとのレベルは、`levels.json` に書きます。
-- 持ち主や届け先は、ファイルの中に書きません。どのファイルに書いたかで決まります。
+- メールの持ち主や届け先は、ファイルの中に書きません。どのファイルに書いたかで決まります。
+- 複数のメンバーで持つことがある Cloudflare のプロジェクトは、持ち主を、ファイルの中の `owners` に書きます。誰の承認が要るかは、持ち主で決まります。Cloudflare に書き込む Worker は、定義のとおりに書き換える設定（`apply`）にしてあります（[Cloudflare の管理](docs/cloudflare.md)）。
 - メンバーの一覧は `members.json` に置き、GitHub のアカウントの ID で見分けます。
 - 1つの Pull Request に複数の操作を入れると、いちばん高いレベルとして扱います。レベル1の操作が入っていれば、そのメンバー本人の承認も要ります。
 - 承認のあとに新しい変更を push すると、承認はやり直しになります。
 
-> 現在は構築中なので、承認を必須にしていません。チェックの結果「Pami の検査」が成功していれば、申請者がそのままマージできます。承認がそろっているかどうかは、チェックの結果「Pami の承認」に表示されます。
+> 承認は、必須にしています。チェックの結果「Pami の検査」と「Pami の承認」の両方が成功しないと、マージできません。レベル0の変更は、承認なしで「Pami の承認」が成功します。
 
 ## 仕組み
 
@@ -67,9 +68,10 @@
 node tools/format.mjs   # 決まった整形に直す
 node tools/check.mjs    # 定義ファイルを検査する
 node --test             # テストを走らせる
+node tools/cloudflare-plan.mjs # Cloudflare の今の状態と定義を比べる（読み取りのトークンが要る）
 ```
 
-Worker は、`main` に変更が入ると、Cloudflare の Workers Builds が自動でデプロイします。メールのための4つの Worker を、それぞれこのリポジトリの `main` につないであります。PamiBot と自動設定の Worker は、まだつないでいないので、手元からデプロイします。ビルドが走るのは、`worker/` か `tools/` の下が変わったときだけです。`main` 以外のブランチは、ビルドしません。Pull Request のコードを、デプロイ用の鍵がある場所で動かさないためです。
+Worker は、`main` に変更が入ると、Cloudflare の Workers Builds が自動でデプロイします。自動設定の Worker（`pami-autoconfig`）を除く9つの Worker を、それぞれこのリポジトリの `main` につないであります。自動設定の Worker は、まだつないでいないので、手元からデプロイします。ビルドが走るのは、`worker/` か `tools/` の下が変わったときだけです。`main` 以外のブランチは、ビルドしません。Pull Request のコードを、デプロイ用の鍵がある場所で動かさないためです。
 
 このために、Cloudflare の GitHub App（Cloudflare Workers and Pages）を、このリポジトリに入れています。この App は、このリポジトリのコードと設定を書き換える権限を持ちます。
 
@@ -84,7 +86,13 @@ npm run deploy:mail       # メールの反映の Worker（pami-mail）
 npm run deploy:register   # メールの登録用の Worker（pami-mail-register）
 npm run deploy:bot        # PamiBot（pami-bot）
 npm run deploy:autoconfig # 自動設定の Worker（pami-autoconfig）
+npm run deploy:cf-account # Cloudflare のトークンを発行する Worker（pami-cf-account）
+npm run deploy:cf-data    # D1 などを作る、消す Worker（pami-cf-data）
+npm run deploy:cf-workers # Worker を作る、消す Worker（pami-cf-workers）
+npm run deploy:cf         # Cloudflare の反映の進行役（pami-cf）
 ```
+
+`pami` は、キュー `pami-cf` に合図を入れます。このキューも、先に作っておきます。`pami-bot` は `pami-cf-workers` を呼ぶので、`pami-cf-workers` を先にデプロイします。
 
 `pami-mail-register` は、キュー `pami-bot` に知らせを入れます。このキューは、先に作っておきます。
 
@@ -116,6 +124,10 @@ npx wrangler secret put XSERVER_API_KEY --config mail/wrangler.jsonc
 | `pami-bot` | `MEMBER_DISCORD_IDS` | GitHub のアカウントの ID から Discord のユーザー ID への対応表（JSON） |
 | `pami-bot` | `MAIL_SERVER_NAME` | メールアプリに設定する、エックスサーバーのホスト名。`pami-autoconfig` と同じ値を入れます。なくてもかまいません |
 | `pami-autoconfig` | `MAIL_SERVER_NAME` | メールアプリに設定する、エックスサーバーのホスト名 |
+| `pami-cf`、`pami-cf-data`、`pami-cf-workers`、`pami-cf-account` | `CLOUDFLARE_API_TOKEN` | Cloudflare の API トークン。権限は、Worker ごとに違います（[Cloudflare の管理](docs/cloudflare.md)の「仕組み」） |
+| `pami-cf`、`pami-cf-data`、`pami-cf-workers`、`pami-cf-account` | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウントの ID |
+| `pami-cf-workers` | `CLOUDFLARE_BUILDS_TOKEN` | Workers Builds の設定を書く、管理者のトークン |
+| `pami-autoconfig` のほかのすべて | `KEY_TO_…`、`KEY_FROM_…`、`KEY_SELF` | Worker どうしの呼び出しで、呼び出し元を確かめる鍵。名前と、同じ値を入れる組は、[Cloudflare の管理](docs/cloudflare.md)の「呼び出し元の確認」にあります。ないと、デプロイが失敗します |
 
 ## このリポジトリは公開されています
 
@@ -135,7 +147,7 @@ Pull Request の説明、Issue、チェックの結果も公開されます。�
 
 `main` の保護ルールは、2つ置いています。GitHub に読み込んであるのは、1つ目です。
 
-- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。条件にするチェックは、PamiApp が付けたものに限ります。構築中の今は、受付の Worker の設定（`APPROVAL_MODE`）を `report` にしています。承認が足りないとき、「Pami の承認」は失敗にならないので、マージは止まりません。承認を必須にするときは、設定を `enforce` に変えます。
+- [.github/rulesets/protect-main-levels.json](.github/rulesets/protect-main-levels.json): チェックの結果「Pami の検査」と「Pami の承認」が成功していることを、マージの条件にします。条件にするチェックは、PamiApp が付けたものに限ります。受付の Worker の設定（`APPROVAL_MODE`）は `enforce` で、承認が足りないと「Pami の承認」が失敗になり、マージできません。
 - [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json): すべての Pull Request に1人の承認を求めます。受付の Worker が止まったときに、1つ目の代わりに使います。
 
 Settings → Rules → Rulesets → New ruleset → Import a ruleset で読み込めます。
@@ -145,3 +157,4 @@ Settings → Rules → Rulesets → New ruleset → Import a ruleset で読み�
 - [承認のレベル](docs/approval.md)
 - [認証情報の受け渡し](docs/credentials.md)
 - [4rtofl.org のメール運用](docs/email.md)
+- [Cloudflare の管理](docs/cloudflare.md)

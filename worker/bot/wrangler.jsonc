@@ -9,8 +9,18 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": true },
+  // Worker どうしの呼び出しを確かめる鍵の名前。値は、シークレットに置く。1 つでもなければ、デプロイは失敗する。
+  "secrets": {
+    "required": [
+      "KEY_TO_PAMI_CF_WORKERS",
+      "KEY_TO_PAMI_MAIL_REGISTER"
+    ]
+  },
   // 値の登録は、登録用の Worker に頼む。呼べるのは、PamiBot のための入り口だけである。
-  "services": [{ "binding": "REGISTER", "service": "pami-mail-register", "entrypoint": "Requests" }],
+  "services": [
+    { "binding": "REGISTER", "service": "pami-mail-register", "entrypoint": "Requests" },
+    { "binding": "CLOUDFLARE", "service": "pami-cf-workers", "entrypoint": "Requests" }
+  ],
   "queues": {
     // 申請の知らせを受ける。
     "consumers": [{ "queue": "pami-bot", "max_batch_size": 1, "max_retries": 2 }]

@@ -1,0 +1,40 @@
+// Cloudflare の反映の進行役（pami-cf）の設定。
+// Cloudflare のアカウントを読む鍵だけを持つ。外からの接続は受けない。
+// アカウントの ID と、シークレットの値は、ここに書かない。
+{
+  "name": "pami-cf",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // Worker どうしの呼び出しを確かめる鍵の名前。値は、シークレットに置く。1 つでもなければ、デプロイは失敗する。
+  "secrets": {
+    "required": [
+      "KEY_SELF",
+      "KEY_TO_PAMI",
+      "KEY_TO_PAMI_CF_DATA",
+      "KEY_TO_PAMI_CF_WORKERS"
+    ]
+  },
+  "triggers": {
+    // 1時間ごとに、定義と Cloudflare を照合する。
+    "crons": ["23 * * * *"]
+  },
+  // 書き込みは、鍵を持つ Worker に頼む。
+  "services": [
+    { "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare" },
+    { "binding": "DATA", "service": "pami-cf-data", "entrypoint": "Reflect" },
+    { "binding": "WORKERS", "service": "pami-cf-workers", "entrypoint": "Reflect" }
+  ],
+  // リソースの名前と ID の対応を置く。
+  "durable_objects": {
+    "bindings": [{ "name": "NAMES", "class_name": "Names" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Names"] }],
+  "queues": {
+    "producers": [{ "binding": "CLOUDFLARE", "queue": "pami-cf" }],
+    // 1 つずつ順に処理する。
+    "consumers": [{ "queue": "pami-cf", "max_batch_size": 1, "max_concurrency": 1, "max_retries": 2 }]
+  }
+}
