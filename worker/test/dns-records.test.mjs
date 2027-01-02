@@ -139,6 +139,23 @@ test("目印のないレコードは、直さない、消さない。知らせ�
   assert.deepEqual((await quiet.check()).notices, []);
 });
 
+test("ぶつかって作れないときは、前のレコードを消さない。手作りのものがなくなれば、置き換える", async () => {
+  const hand = { name: "status.4rtofl.org", type: "TXT", content: '"hand"' };
+  const org = [mine("status.4rtofl.org"), hand];
+  const context = setup({ dns: [rec("status.4rtofl.org", "CNAME", "x.example.net")], org, account: { known_records: [{ name: hand.name, type: "TXT" }] } });
+  const notice = "DNS CNAME status.4rtofl.org は、この仕組みが作ったのではない DNS TXT status.4rtofl.org と、同時には置けないので、直さなかった。前に作った DNS A status.4rtofl.org は、消さずに残す。管理者が確かめる";
+  assert.deepEqual(await context.reflect(), { moved: false, failed: false, lines: [`- ${notice}`] });
+  assert.deepEqual(context.writes(), []);
+  assert.deepEqual(context.names("4rtofl.org"), ["A status.4rtofl.org", "TXT status.4rtofl.org"]);
+  // 次の反映でも消さないので、「まだ消えていない」とは書かない。残していることは、知らせに書く。
+  assert.deepEqual(await context.check(), { moved: false, failed: false, notices: [notice], pending: [] });
+
+  context.zones["4rtofl.org"].records.pop();
+  assert.deepEqual((await context.check()).pending, ["DNS CNAME status.4rtofl.org が、まだない", "DNS A status.4rtofl.org が、まだ消えていない"]);
+  assert.equal((await context.reflect()).failed, false);
+  assert.deepEqual(context.names("4rtofl.org"), ["CNAME status.4rtofl.org"]);
+});
+
 test("消す: 1回の上限を、両方のドメインを合わせて数える。超えたら、作る操作も始めない", async () => {
   const org = ["a", "b"].map((name) => mine(`${name}.4rtofl.org`));
   const app = ["c", "d"].map((name) => mine(`${name}.gasho.app`));

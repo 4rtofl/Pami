@@ -120,6 +120,9 @@ test("メールの保護: メールに使う名前は、種類と大文字小文
     "autoconfig.4rtofl.org",
     "autodiscover.4rtofl.org",
     "x.autodiscover.4rtofl.org",
+    "autoconfig.gasho.app",
+    "autodiscover.gasho.app",
+    "x.autoconfig.gasho.app",
     "product.4rtofl.org",
     "www.product.4rtofl.org",
   ];
@@ -136,6 +139,8 @@ test("メールの保護: メールに使う名前は、種類と大文字小文
   passes(rec("product.4rtofl.org"));
   passes(rec("product.gasho.app"), {}, mail);
   passes(rec("myproduct.4rtofl.org"), {}, mail);
+  passes(rec("myautoconfig.gasho.app"), {}, mail);
+  passes(rec("autoconfig.a.gasho.app"), {}, mail);
 });
 
 test("メールの保護: あとからメールのサブドメインを足しても、ぶつかれば断る", () => {
@@ -189,6 +194,27 @@ test("known_records: 種類と名前だけを書く。検証用の名前は、�
     assert.notDeepEqual(known(bad), [], JSON.stringify(bad));
   }
   assert.ok(known([{ name: "b.4rtofl.org", type: "A" }, { name: "a.4rtofl.org", type: "A" }])[0].includes("順に並べ"));
+});
+
+test("known_records: dns.json に書けない、今ある名前も書ける。dns.json の検査は、ゆるめない", () => {
+  const known = (names) => errorsOf([], { account: { known_records: names.map((name) => ({ name, type: "A" })) } });
+  const names = ["*.4rtofl.org", "*.a.gasho.app", "_a_.4rtofl.org", "foo_bar.4rtofl.org", "x.foo__bar.gasho.app"];
+  assert.deepEqual(known(names), []);
+  for (const name of names) assert.notDeepEqual(errorsOf([rec(name)]), [], name);
+  for (const bad of ["*", "*a.4rtofl.org", "a*.4rtofl.org", "-a.4rtofl.org", "a..4rtofl.org", "a b.4rtofl.org", "a_<32hex>.4rtofl.org", "Foo_bar.4rtofl.org", "*.example.com", "*.4rtofl.org."]) {
+    assert.notDeepEqual(known([bad]), [], bad);
+  }
+  // 検証用の名前は、「*」や「_」と並んでいても、伏せた形でしか書けない。
+  for (const name of [`_${HEX}.foo_bar.4rtofl.org`, `*._${HEX}.4rtofl.org`]) {
+    const errors = known([name]);
+    assert.ok(errors[0].includes("公開できない"));
+    assert.equal(errors.join().includes(HEX), false);
+  }
+  assert.deepEqual(known(["_<32hex>.foo_bar.4rtofl.org"]), []);
+  // 「*」は、その名前のレコードだけを指す。ほかの名前の知らせは、止めない。
+  const records = ["*", "foo_bar", "other"].map((label) => live(rec(`${label}.4rtofl.org`)));
+  const knownRecords = ["*", "foo_bar"].map((label) => ({ name: `${label}.4rtofl.org`, type: "A" }));
+  assert.deepEqual(undefinedRecords(records, { knownRecords, hostnames: [] }), ["DNS A other.4rtofl.org が、定義にない"]);
 });
 
 // ---- レベル ----
@@ -314,6 +340,23 @@ test("変更: ファイルは消せない。一度に消せる数には、上限
   assert.equal(run(many.map((item) => ({ ...item, content: "192.0.2.50" }))).ok, true);
 });
 
+test("変更: main にレコードが残っているドメインは、zones から外せない", () => {
+  const run = (from, to, zones = ["4rtofl.org"]) => checkReport({ before: filesOf(from), head: filesOf(to, { account: { zones } }) });
+  const item = rec("a.gasho.app");
+  const keep = rec("a.4rtofl.org");
+  // 同じ Pull Request でレコードを消しても、断る。
+  const report = run([item], []);
+  assert.equal(report.ok, false);
+  assert.ok(report.lines.join("\n").includes("「gasho.app」のレコードがあるので、zones から外せない"), report.lines.join("\n"));
+  // レコードを残したままなら、使えるドメインの外の名前として断る。
+  assert.equal(run([item], [item]).ok, false);
+  // main から消えたあとなら、外せる。残すドメインのレコードは、関係しない。
+  assert.equal(run([], []).ok, true);
+  assert.equal(run([keep], [keep]).ok, true);
+  assert.equal(run(undefined, undefined).ok, true);
+  assert.equal(run([item], [item], ["4rtofl.org", "gasho.app"]).ok, true);
+});
+
 // ---- 計画と照合 ----
 
 const ZONE = "4rtofl.org";
@@ -383,6 +426,116 @@ test("計画: TXT は、手で作った別の値と並べて置ける。同じ�
   const result = plan([apex("one"), apex("two")], [...hand, live(apex('"one"'))]);
   assert.deepEqual(result.write.map((item) => item.record.content), ['"two"']);
   assert.equal(result.conflicts.length, 1);
+});
+
+// 計画のとおりに書き換えたあとの、レコードの一覧。
+function after(records, { clear, write, remove }) {
+  const gone = new Set([...clear, ...remove].map((item) => item.id));
+  const updates = new Map(write.filter((item) => item.op === "update").map((item) => [item.id, item.record]));
+  const created = write.filter((item) => item.op === "create").map((item) => live(item.record));
+  return [...records.filter((record) => !gone.has(record.id)).map((record) => ({ ...record, ...updates.get(record.id) })), ...created];
+}
+const unquoted = (record) => (record.type === "TXT" ? record.content.replaceAll('"', "") : record.content);
+const isSame = (want, record) => want.type === record.type && want.name === record.name && want.content === unquoted(record);
+
+test("計画: ぶつかって書けないときは、置き換わるはずだったレコードを残し、残したことを知らせる", () => {
+  const [a, b] = [`a.${ZONE}`, `b.a.${ZONE}`];
+  const cases = [
+    // [定義, この仕組みが作ったもの, 手で作ったもの]
+    ["A → CNAME、手作りの TXT", rec(a, "CNAME"), rec(a), rec(a, "TXT")],
+    ["CNAME → A、手作りの A", rec(a), rec(a, "CNAME"), rec(a, "A", "192.0.2.9")],
+    ["A → AAAA、手作りの AAAA", rec(a, "AAAA"), rec(a), rec(a, "AAAA", "2001:db8::9")],
+    ["TXT → A、手作りの A", rec(a), rec(a, "TXT"), rec(a, "A", "192.0.2.9")],
+    ["A → NS、手作りの TXT", rec(a, "NS"), rec(a), rec(a, "TXT")],
+    ["下の名前の A → NS、手作りの TXT", rec(a, "NS"), rec(b), rec(a, "TXT")],
+    ["NS → 下の名前の A、手作りの CNAME", rec(b), rec(a, "NS"), rec(b, "CNAME")],
+    ["ドメインそのものの A → CNAME、手作りの AAAA", rec(ZONE, "CNAME"), rec(ZONE), rec(ZONE, "AAAA")],
+  ];
+  for (const [label, want, old, hand] of cases) {
+    const result = plan([want], [ours(old), live(hand)]);
+    assert.deepEqual(ops(result), [], label);
+    assert.equal(result.conflicts.length, 1, label);
+    assert.ok(result.conflicts[0].includes(`DNS ${old.type} ${old.name} は、消さずに残す`), `${label}: ${result.conflicts[0]}`);
+    // 手で作ったものがなくなれば、置き換える。
+    const own = [ours(old)];
+    const now = after(own, plan([want], own));
+    assert.ok(now.length === 1 && isSame(want, now[0]), label);
+  }
+});
+
+test("計画: 残したレコードとぶつかる、別の定義も書かない", () => {
+  // NS をやめて、その下に2つの名前を置く。片方が手作りのものとぶつかるので、NS を残す。もう片方も、まだ置けない。
+  const [x, y] = [rec(`x.a.${ZONE}`), rec(`y.a.${ZONE}`)];
+  const other = rec(`z.${ZONE}`);
+  const result = plan([x, y, other], [ours(rec(`a.${ZONE}`, "NS")), live(rec(x.name, "CNAME"))]);
+  assert.deepEqual(ops(result), [`write create A ${other.name}`]);
+  assert.equal(result.conflicts.length, 2);
+  assert.ok(result.conflicts[1].startsWith(`DNS A ${y.name} は、消さずに残す DNS NS a.${ZONE} と、同時には置けない`), result.conflicts[1]);
+});
+
+test("計画: 手で作った同じ値の TXT があるときは、定義の値がもうあるので、前のレコードを消す", () => {
+  const txt = (content) => rec(`a.${ZONE}`, "TXT", content);
+  const result = plan([txt("new")], [ours(txt("old")), live(txt("new"))]);
+  assert.deepEqual(ops(result), [`remove delete TXT a.${ZONE}`]);
+  assert.equal(result.conflicts.length, 1);
+});
+
+test("計画: どの組み合わせでも、代わりができないまま、前のレコードだけが消えることはない", () => {
+  // ドメインそのもの、ふつうの名前、その下の2つの名前に、値を変えて置く。
+  const names = [ZONE, `a.${ZONE}`, `x.a.${ZONE}`, `y.a.${ZONE}`];
+  const values = { A: ["192.0.2.1", "192.0.2.2"], AAAA: ["2001:db8::1", "2001:db8::2"], CNAME: ["a.example.net", "b.example.net"], NS: ["ns1.example.net", "ns2.example.net"], TXT: ["one", "two"] };
+  const pool = names.flatMap((name) => Object.entries(values).flatMap(([type, contents]) => contents.map((content) => rec(name, type, content)))).filter((item) => item.type !== "NS" || item.name !== ZONE);
+
+  let [conflicted, held] = [0, 0];
+  function check(wanted, mine, hands) {
+    const label = JSON.stringify({ wanted, mine, hands }, ["wanted", "mine", "hands", "type", "name", "content"]);
+    const records = [...mine.map((item) => ours(item)), ...hands.map((item) => live(item))];
+    const result = plan(wanted, records);
+    const now = after(records, result);
+    const missing = wanted.filter((want) => !now.some((record) => isSame(want, record)));
+    const gone = records.filter((record) => !now.some(({ id }) => id === record.id));
+
+    // 手で作ったものは、そのまま残る。
+    for (const record of records.filter((item) => item.comment === null)) assert.ok(now.some((item) => item.id === record.id && item.content === record.content), label);
+    for (const want of missing) {
+      // 書けなかったものは、必ず知らせる。置き換わるはずだったものは、消えていない。
+      assert.ok(result.conflicts.some((text) => text.startsWith(`DNS ${want.type} ${want.name} は、`)), label);
+      for (const record of gone) assert.equal(record.name === want.name || clashes(want, record, ZONE), false, label);
+    }
+    // 作ったものは、残っているどのレコードともぶつからない。
+    for (const { op, record } of result.write) {
+      if (op === "create") for (const item of now) assert.ok(isSame({ ...record, content: unquoted(record) }, item) || !clashes(record, item, ZONE), label);
+    }
+    // もう一度動かしても、何もしない。知らせる中身も変わらない。
+    const again = plan(wanted, now);
+    assert.deepEqual(ops(again), [], label);
+    assert.deepEqual(again.conflicts, result.conflicts, label);
+    // 手で作ったものがなくなれば、定義のとおりになる。
+    const own = now.filter((record) => record.comment !== null);
+    const settled = after(own, plan(wanted, own));
+    assert.ok(settled.length === wanted.length && wanted.every((want) => settled.some((record) => isSame(want, record))), label);
+    if (result.conflicts.length > 0) conflicted += 1;
+    if (result.conflicts.length > 0 && mine.length > 0 && gone.length === 0) held += 1;
+  }
+
+  // 1件ずつの組み合わせは、総当たりにする。
+  for (const want of pool) for (const mine of pool) for (const hand of pool) check([want], [mine], [hand]);
+  // 何件もある組み合わせは、決まった種からの乱数で選ぶ。定義の中では、ぶつかるものを並べない。
+  let seed = 20270102;
+  const random = (max) => (seed = (seed * 48271) % 2147483647) % max;
+  const pick = (max, compatible) => {
+    const list = [];
+    for (let i = random(max + 1); i > 0; i -= 1) {
+      const item = pool[random(pool.length)];
+      if (!list.includes(item) && (!compatible || list.every((other) => !clashes(item, other, ZONE)))) list.push(item);
+    }
+    return list;
+  };
+  for (let i = 0; i < 30000; i += 1) {
+    const mine = pick(5, true);
+    check(pick(5, true), mine, pick(3, false).filter((item) => !mine.includes(item)));
+  }
+  assert.ok(conflicted > 1000 && held > 1000);
 });
 
 test("照合: 定義にないレコードだけを、種類と名前で知らせる", () => {

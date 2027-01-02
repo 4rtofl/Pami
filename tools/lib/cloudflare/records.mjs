@@ -19,6 +19,8 @@ const ADDRESS_TYPES = ["A", "AAAA", "CNAME"];
 
 const LABEL = "_?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const NAME = new RegExp(`^(?=.{1,253}$)${LABEL}(?:\\.${LABEL})+$`);
+// known_records の名前。今あるものを書き写すので、dns.json には書けない「*」と、途中の「_」も受け付ける。
+const KNOWN_LABEL = /^(?:\*|[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)$/;
 const MAX_TXT = 2048;
 const MAX_PURPOSE = 200;
 
@@ -32,6 +34,7 @@ export const zoneOf = (name, zones) => zones.filter((zone) => within(name, zone)
 // 証明書の検証用のレコードの名前。本当の名前は、チェックの結果にも Issue にも書かない。
 const VALIDATION_LABEL = /^_[0-9a-f]{32}$/;
 export const HIDDEN_LABEL = "_<32hex>";
+const isKnownName = (name) => name.length <= 253 && name.split(".").every((label) => label === HIDDEN_LABEL || KNOWN_LABEL.test(label));
 const isValidationName = (name) => lower(name).split(".").some((label) => VALIDATION_LABEL.test(label));
 
 export const publicName = (name) =>
@@ -65,6 +68,8 @@ const MAIL_LABELS = [
   "_xserver-verify",
   "mta-sts",
 ];
+// メールアプリの自動設定に使う名前。使えるドメインの、どのすぐ下にも書けない。その下の名前も書けない。
+const MAIL_HOSTS = ["autoconfig", "autodiscover"];
 // メールの認証に使う TXT の値。空白を除き、小文字にしてから探す。
 const MAIL_VALUES = ["v=spf1", "spf2.0/", "v=dkim1", "v=dmarc1", "v=stsv1", "v=tlsrptv1", "v=bimi1"];
 
@@ -171,7 +176,8 @@ function nameProblem(name, type, zones, mailSubdomains) {
   const zone = zoneOf(name, zones);
   if (!zone) return "使えるドメイン（cloudflare/account.json の zones）の中にない";
   if (isValidationName(name)) return "証明書の検証用の名前は、公開できないので書けない";
-  if (hasMailLabel(name) || mailSubdomains.some((item) => within(name, `${item}.${MAIL_DOMAIN}`))) {
+  const mailNames = [...mailSubdomains.map((item) => `${item}.${MAIL_DOMAIN}`), ...zones.flatMap((item) => MAIL_HOSTS.map((host) => `${host}.${item}`))];
+  if (hasMailLabel(name) || mailNames.some((item) => within(name, item))) {
     return "メールに使っている名前である（docs/email.md）";
   }
   if (type === "NS" && name === zone) return "ドメインそのものの NS は、Cloudflare が決めるので書けない";
@@ -239,7 +245,7 @@ export function checkKnownRecords(value, at, errors) {
       errors.push(`${here}: type は、レコードの種類を大文字で書く`);
       ok = false;
     }
-    if (typeof name !== "string" || !NAME.test(name.replaceAll(HIDDEN_LABEL, "_x"))) {
+    if (typeof name !== "string" || !isKnownName(name)) {
       errors.push(`${here}: name は、小文字のドメインの名前で書く`);
       ok = false;
     } else if (isValidationName(name)) {
@@ -304,31 +310,52 @@ const groupKey = (record) => `${record.name}\n${record.type}`;
 //   write     作る、直すもの
 //   remove    定義から消えたもの
 //   conflicts この仕組みが作ったのではないレコードとぶつかって、できないこと（文の配列）
+// ぶつかって書けない定義があれば、それと置き換わるはずの、前に作ったレコードは消さない。
+// 代わりができないまま、名前だけが引けなくなるのを防ぐためである。
 export function planRecords({ zone, wanted, records }) {
   const now = records.map((record) => ({ ...record, name: lower(record.name) }));
   const mine = now.filter(isOurs);
   const others = now.filter((record) => !isOurs(record));
+
+  const groups = [...groupBy(wanted, groupKey).values()].map((group) => {
+    const { type, name } = group[0];
+    const isSame = (record) => record.type === type && record.name === name;
+    const same = others.filter(isSame);
+    const blocker = others.find((record) => clashes(group[0], record, zone));
+    // TXT は、値が違えば、ほかで作られたものと並べて置ける。同じ値なら、定義の値がもうあるので、足さない。
+    const taken = new Set(type === "TXT" ? same.map((record) => valueOf(type, record.content)) : []);
+    const list = group.filter((want) => !taken.has(want.content));
+    let blocked = null;
+    if (blocker) blocked = `この仕組みが作ったのではない ${describeRecord(blocker)} と、同時には置けない`;
+    else if (type !== "TXT" && same.length > 0) blocked = "同じレコードが、ほかで作られている";
+    return { type, name, list, blocked, taken: list.length < group.length, current: mine.filter(isSame) };
+  });
+
+  // 書けない定義と置き換わるはずのもの。同時に置ける種類でも、同じ名前なら含める（A を AAAA に変えるときなど）。
+  const replaces = (group, record) => record.name === group.name || clashes(group, record, zone);
+  const heldNow = () => mine.filter((record) => groups.some((group) => group.blocked && replaces(group, record)));
+  // 残したレコードとぶつかる定義も書けない。書けないものが増えると、残すものも増えるので、変わらなくなるまで見る。
+  let held = heldNow();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const group of groups) {
+      if (group.blocked || group.list.length <= group.current.length) continue;
+      const holder = held.find((record) => clashes(group, record, zone));
+      if (!holder) continue;
+      group.blocked = `消さずに残す ${describeRecord(holder)} と、同時には置けない`;
+      changed = true;
+    }
+    held = heldNow();
+  }
+
   const kept = new Set();
   const write = [];
-  const conflicts = [];
-
-  for (const group of groupBy(wanted, groupKey).values()) {
-    const { type, name } = group[0];
-    const current = mine.filter((record) => record.type === type && record.name === name);
-    const conflict = (text) => conflicts.push(`${describeRecord(group[0])} は、${text}ので、直さなかった。管理者が確かめる`);
-    const blocker = others.find((record) => clashes(group[0], record, zone));
-    const same = others.filter((record) => record.type === type && record.name === name);
-    // TXT は、値が違えば、ほかで作られたものと並べて置ける。
-    const taken = new Set(same.map((record) => valueOf(type, record.content)));
-    const list = type === "TXT" ? group.filter((want) => !taken.has(want.content)) : group;
-    if (blocker) conflict(`この仕組みが作ったのではない ${describeRecord(blocker)} と、同時には置けない`);
-    else if (type === "TXT" ? list.length < group.length : same.length > 0) conflict("同じレコードが、ほかで作られている");
-    if (blocker || (type !== "TXT" && same.length > 0)) {
+  for (const { type, name, list, blocked, current } of groups) {
+    if (blocked) {
       // ぶつかっているあいだは、前に作ったものも、そのままにする。
       for (const record of current) kept.add(record.id);
       continue;
     }
-
     const body = (want) => ({ type, name, content: contentFor(type, want.content), ttl: DNS_TTL, proxied: false, comment: RECORD_TAG });
     const rest = [];
     for (const want of list) {
@@ -346,6 +373,17 @@ export function planRecords({ zone, wanted, records }) {
       write.push(old ? { op: "update", type, name, id: old.id, record: body(want) } : { op: "create", type, name, record: body(want) });
     }
   }
+
+  // 定義から消えたのに残すもの。次の反映でも消さないので、消す操作ではなく、ぶつかりの知らせに書く。
+  const left = held.filter((record) => !kept.has(record.id));
+  const conflicts = [];
+  for (const group of groups) {
+    if (!group.blocked && !group.taken) continue;
+    const names = group.blocked ? [...new Set(left.filter((record) => replaces(group, record)).map(describeRecord))] : [];
+    const note = names.length > 0 ? `前に作った ${names.join("、")} は、消さずに残す。` : "";
+    conflicts.push(`${describeRecord(group)} は、${group.blocked ?? "同じレコードが、ほかで作られている"}ので、直さなかった。${note}管理者が確かめる`);
+  }
+  for (const record of left) kept.add(record.id);
 
   const gone = mine.filter((record) => !kept.has(record.id)).map((record) => ({ op: "delete", type: record.type, name: record.name, id: record.id }));
   const blocks = (item) => write.some((action) => action.op === "create" && clashes(action, item, zone));

@@ -8,7 +8,7 @@ import {
   projectPath,
   resourceIndex,
 } from "./definitions.mjs";
-import { changedRecords, describeRecord, DNS_PATH } from "./records.mjs";
+import { changedRecords, describeRecord, DNS_PATH, zoneOf } from "./records.mjs";
 
 const HOSTNAMES_PATH = "cloudflare/hostnames.json";
 const ACCOUNT_PATH = "cloudflare/account.json";
@@ -33,6 +33,12 @@ function diffRecords(old, now, maxDeletions) {
   const after = now.dns?.records ?? [];
   // ファイルごと消すと、作ったレコードを、誰も消せなくなる。
   if (old.dns !== null && now.dns === null) errors.push(`${DNS_PATH}: ファイルは消せない。すべてのレコードを消すときは、records を空にする`);
+  // 使えるドメインから外すと、pami-dns はそのドメインを読まない。作ったレコードが、消えずに残る。
+  const zones = old.account?.zones ?? [];
+  for (const zone of without(zones, now.account?.zones ?? [])) {
+    if (!before.some((record) => zoneOf(record.name, zones) === zone)) continue;
+    errors.push(`${ACCOUNT_PATH}: main の ${DNS_PATH} に「${zone}」のレコードがあるので、zones から外せない。先にレコードを消してマージし、反映が終わってから外す`);
+  }
 
   let removed = 0;
   for (const label of [...new Set(changedRecords(before, after).map(describeRecord))].sort()) {
