@@ -76,6 +76,8 @@ admin の受信箱のパスワードは、メンバーの間で共有しない�
 
 `autoconfig` と `autodiscover` は、サブドメインの名前に使えない。メールアプリの自動設定を返す Worker が、`autoconfig.4rtofl.org` と `autodiscover.4rtofl.org` を使っているためである。Pull Request の検査が、これらの名前を誤りにする。
 
+`main` の `cloudflare/dns.json` に、その名前か、その下の名前のレコードがあるあいだも、サブドメインに足せない。先にレコードを消して、反映が終わってから足す（[Cloudflare の管理](cloudflare.md)の「アカウントの決まり」）。
+
 ### 定義ファイル
 
 定義ファイルは、`mail/` フォルダーに置く。置き場所の決まりは、メール以外のリソースと共通で、[承認のレベル](approval.md)に書いた。1つのファイルには、同じレベルの項目だけを書く。

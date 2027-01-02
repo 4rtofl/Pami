@@ -19,7 +19,10 @@ const ADDRESS_TYPES = ["A", "AAAA", "CNAME"];
 
 const LABEL = "_?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const NAME = new RegExp(`^(?=.{1,253}$)${LABEL}(?:\\.${LABEL})+$`);
+// 向き先のいちばん上のラベル。英字を含む。アドレスを、ホスト名として受け付けないためでもある。
+const TOP_LABEL = /^(?=.*[a-z])[a-z0-9-]+$/;
 // known_records の名前。今あるものを書き写すので、dns.json には書けない「*」と、途中の「_」も受け付ける。
+// 先頭でない「*」も、ワイルドカードではない文字どおりの名前として置けるので（RFC 4592）、受け付ける。
 const KNOWN_LABEL = /^(?:\*|[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)$/;
 const MAX_TXT = 2048;
 const MAX_PURPOSE = 200;
@@ -34,7 +37,8 @@ export const zoneOf = (name, zones) => zones.filter((zone) => within(name, zone)
 // 証明書の検証用のレコードの名前。本当の名前は、チェックの結果にも Issue にも書かない。
 const VALIDATION_LABEL = /^_[0-9a-f]{32}$/;
 export const HIDDEN_LABEL = "_<32hex>";
-const isKnownName = (name) => name.length <= 253 && name.split(".").every((label) => label === HIDDEN_LABEL || KNOWN_LABEL.test(label));
+const isKnownName = (name) =>
+  name.length <= 253 && name.includes(".") && name.split(".").every((label) => label === HIDDEN_LABEL || KNOWN_LABEL.test(label));
 const isValidationName = (name) => lower(name).split(".").some((label) => VALIDATION_LABEL.test(label));
 
 export const publicName = (name) =>
@@ -133,8 +137,10 @@ export function clashes(a, b, zone) {
 function isPublicIpv4(text) {
   const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text)?.slice(1).map(Number);
   if (!parts || parts.join(".") !== text || parts.some((part) => part > 255)) return false;
-  const [a, b] = parts;
+  const [a, b, c] = parts;
   if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  // 予約されたもの。プロトコル用、廃止された 6to4 の中継、性能の試験用。
+  if ((a === 192 && b === 0 && c === 0) || (a === 192 && b === 88 && c === 99) || (a === 198 && (b === 18 || b === 19))) return false;
   return !((a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168));
 }
 
@@ -163,8 +169,13 @@ function contentProblem({ type, name, content }) {
     if (content.length > MAX_TXT) return `値が長すぎる（${MAX_TXT} 文字まで）`;
     return hasMailValue(content) ? "メールの認証に使う値は、ここには書けない（docs/email.md）" : null;
   }
-  if (!NAME.test(content)) return "値が、小文字のホスト名ではない。最後の「.」は付けない";
+  if (!NAME.test(content) || !TOP_LABEL.test(content.split(".").at(-1))) return "値が、小文字のホスト名ではない。最後の「.」は付けない";
   if (content === name) return "値が、自分の名前と同じである";
+  if (type === "NS") {
+    if (content.includes("_")) return "ネームサーバーの名前に「_」は使えない";
+    // 任せる名前の下には、ネームサーバーのアドレスを置けないので、誰も引けなくなる。
+    if (within(content, name)) return "ネームサーバーが、任せる名前の下にある";
+  }
   if (within(content, "cfargotunnel.com")) return "プロキシが要る向き先は、まだ扱わない";
   return null;
 }
@@ -292,18 +303,19 @@ const valueOf = (type, content) => {
 const contentFor = (type, content) => (type === "TXT" ? content.match(/.{1,255}/g).map((part) => `"${part}"`).join(" ") : content);
 
 // この仕組みが作ったレコードかどうか。目印が付いていても、この仕組みが作らないはずのものは、手で作ったものとして扱う。
-export const isOurs = (record) =>
+// dns.json に書けない名前（メールに使う名前、検証用の名前、「*」、ドメインそのものの NS など）は、検査と同じ決まりで見分ける。
+export const isOurs = (record, { zone, mailSubdomains }) =>
   record.comment === RECORD_TAG &&
   record.readOnly !== true &&
   RECORD_TYPES.includes(record.type) &&
-  !hasMailLabel(record.name) &&
+  nameProblem(lower(record.name), record.type, [zone], mailSubdomains) === null &&
   !(record.type === "TXT" && hasMailValue(txtValue(record.content)));
 
 const groupBy = (list, key) => list.reduce((map, item) => map.set(key(item), [...(map.get(key(item)) ?? []), item]), new Map());
 const groupKey = (record) => `${record.name}\n${record.type}`;
 
 // 1つのドメインについて、定義と今のレコードを比べる。
-// wanted は、そのドメインの定義。records は、今あるすべてのレコード。
+// mailSubdomains は、メールのサブドメイン。wanted は、そのドメインの定義。records は、今あるすべてのレコード。
 //   { id, type, name, content, ttl, proxied, comment, readOnly } の配列。
 // 返すもの:
 //   clear     作る前に消すもの（同じ名前で、種類が変わるとき）
@@ -312,10 +324,11 @@ const groupKey = (record) => `${record.name}\n${record.type}`;
 //   conflicts この仕組みが作ったのではないレコードとぶつかって、できないこと（文の配列）
 // ぶつかって書けない定義があれば、それと置き換わるはずの、前に作ったレコードは消さない。
 // 代わりができないまま、名前だけが引けなくなるのを防ぐためである。
-export function planRecords({ zone, wanted, records }) {
+export function planRecords({ zone, mailSubdomains, wanted, records }) {
   const now = records.map((record) => ({ ...record, name: lower(record.name) }));
-  const mine = now.filter(isOurs);
-  const others = now.filter((record) => !isOurs(record));
+  const ours = (record) => isOurs(record, { zone, mailSubdomains });
+  const mine = now.filter(ours);
+  const others = now.filter((record) => !ours(record));
 
   const groups = [...groupBy(wanted, groupKey).values()].map((group) => {
     const { type, name } = group[0];
@@ -390,6 +403,13 @@ export function planRecords({ zone, wanted, records }) {
   return { clear: gone.filter(blocks), write, remove: gone.filter((item) => !blocks(item)), conflicts };
 }
 
+// 消す操作を除いた計画。前のものを先に消さないと作れないものも、除く。count は、除いた操作の数。
+export function withoutRemovals({ clear, write, remove, conflicts }, zone) {
+  const waits = (action) => action.op === "create" && clear.some((item) => clashes(action, item, zone));
+  const rest = write.filter((action) => !waits(action));
+  return { plan: { clear: [], write: rest, remove: [], conflicts }, removals: clear.length + remove.length, waiting: write.length - rest.length };
+}
+
 export const describeAction = (action) => `${describeRecord(action)} を${{ create: "作る", update: "直す", delete: "消す" }[action.op]}`;
 
 // 1回の反映で消せる数を超えていれば、その文面を返す。D1 などの数とは、分けて数える。
@@ -401,12 +421,12 @@ export function recordRemovalProblem(cloudflare, count) {
 // ---- 照合 ----
 
 // この仕組みが作ったのではないレコードのうち、知らせるもの。種類と名前ごとに、1行にする。
-export function undefinedRecords(records, { knownRecords, hostnames }) {
+export function undefinedRecords(records, { zone, mailSubdomains, knownRecords, hostnames }) {
   const known = new Set(knownRecords.map(groupKey));
   const lines = new Set();
   for (const record of records) {
     const name = lower(record.name);
-    if (isOurs(record) || known.has(groupKey({ type: record.type, name: publicName(name) }))) continue;
+    if (isOurs(record, { zone, mailSubdomains }) || known.has(groupKey({ type: record.type, name: publicName(name) }))) continue;
     // ホスト名のために Cloudflare が作るレコード。ホスト名の照合が、別に確かめる。
     if (record.readOnly === true || (record.type === "AAAA" && hostnames.includes(name))) continue;
     // メール用の DNS の仕組みが作ったもの。MX と TXT しか作らない。

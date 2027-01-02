@@ -169,6 +169,62 @@ test("消す: 1回の上限を、両方のドメインを合わせて数える�
   assert.deepEqual([...enough.names("4rtofl.org"), ...enough.names("gasho.app")], ["A new.4rtofl.org"]);
 });
 
+test("消す: 読めないドメインがあるあいだは、消す数が決まらないので、消さない。ぶつからないものは書く", async () => {
+  const org = [mine("a.4rtofl.org"), mine("b.4rtofl.org"), mine("turn.4rtofl.org")];
+  const app = ["c", "d"].map((name) => mine(`${name}.gasho.app`));
+  const dns = [rec("new.4rtofl.org"), rec("turn.4rtofl.org", "CNAME", "x.example.net")];
+  // 全部で 5 件。1回の上限（3）を超えるが、読めるドメインだけを数えると、超えない。
+  const context = setup({ dns, org, app });
+  context.zones["gasho.app"].down = true;
+  const result = await context.reflect();
+  assert.equal(result.failed, true);
+  // 前のものを消さないと作れないものは、作る操作も送らない。
+  assert.deepEqual(context.names("4rtofl.org"), ["A a.4rtofl.org", "A b.4rtofl.org", "A turn.4rtofl.org", "A new.4rtofl.org"]);
+  assert.ok(result.lines.some((line) => line.includes("読めないドメインがあるので") && line.includes("3 件")), result.lines.join("\n"));
+  assert.equal(result.lines.some((line) => line.includes("CNAME turn.4rtofl.org を作る")), false);
+  // 読めるようになると、全部を数えて、上限で止まる。
+  context.zones["gasho.app"].down = false;
+  const again = await context.reflect();
+  assert.ok(again.failed && again.lines[0].includes("5 件"));
+  assert.equal(context.names("4rtofl.org").length + context.names("gasho.app").length, 6);
+
+  const enough = setup({ dns, org, app, account: { max_deletions: 5 } });
+  enough.zones["gasho.app"].down = true;
+  await enough.reflect();
+  enough.zones["gasho.app"].down = false;
+  assert.equal((await enough.reflect()).failed, false);
+  assert.deepEqual([...enough.names("4rtofl.org"), ...enough.names("gasho.app")].sort(), ["A new.4rtofl.org", "CNAME turn.4rtofl.org"]);
+});
+
+test("目印が付いていても、メールのサブドメインのレコードは消さない", async () => {
+  const org = [mine("product.4rtofl.org"), mine("autoconfig.4rtofl.org"), mine("old.4rtofl.org")];
+  const context = setup({ org, files: { "mail/subdomains.json": { subdomains: ["product"] } } });
+  assert.equal((await context.reflect()).failed, false);
+  assert.deepEqual(context.names("4rtofl.org"), ["A product.4rtofl.org", "A autoconfig.4rtofl.org"]);
+  assert.deepEqual((await context.check()).notices, ["DNS A autoconfig.4rtofl.org が、定義にない", "DNS A product.4rtofl.org が、定義にない"]);
+});
+
+test("一覧: 読んでいるあいだにずれたら、足りない一覧を返さずに、誤りにする", async () => {
+  const all = Array.from({ length: 101 }, (_, i) => ({ id: `r${i + 1}`, ...mine(`n${i}.4rtofl.org`) }));
+  const list = (pages) => {
+    let page = 0;
+    const fetchImpl = async () => {
+      const [result, total_count] = pages[page++] ?? [[], 0];
+      return Response.json({ success: true, result, result_info: { total_count } });
+    };
+    return new CloudflareDns({ token: "x", zoneId: "x", fetchImpl }).listAll();
+  };
+  assert.equal((await list([[all.slice(0, 100), 101], [all.slice(100), 101]])).length, 101);
+  assert.deepEqual(await list([[[], 0]]), []);
+  // 同じレコードが2回出て、最後の1件が抜ける。
+  await assert.rejects(list([[all.slice(0, 100), 101], [all.slice(99, 100), 101]]), /一覧/);
+  // 途中で件数が変わる。
+  await assert.rejects(list([[all.slice(0, 100), 102], [all.slice(100), 101]]), /一覧/);
+  // 件数より多く返る。
+  await assert.rejects(list([[all.slice(0, 2), 1]]), /一覧/);
+  await assert.rejects(list([[all.slice(0, 100), 101], [[], 101]]), /一覧/);
+});
+
 test("片方のドメインを読めなくても、もう片方は反映する", async () => {
   for (const spoil of [(c) => (c.zones["4rtofl.org"].down = true), (c) => c.hidden.add("4rtofl.org"), (c) => (c.zones["4rtofl.org"].total = 99)]) {
     const context = setup({ dns: [rec("a.4rtofl.org"), rec("b.gasho.app")], org: [mine("old.4rtofl.org")] });

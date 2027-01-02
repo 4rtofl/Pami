@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canonical } from "../lib/canonical.mjs";
-import { clashes, planRecords, publicName, RECORD_TAG, undefinedRecords } from "../lib/cloudflare/records.mjs";
+import { checkKnownRecords, clashes, HIDDEN_LABEL, planRecords, publicName, RECORD_TAG, undefinedRecords } from "../lib/cloudflare/records.mjs";
 import { isApproved, judge } from "../lib/levels.mjs";
 import { checkReport } from "../lib/report.mjs";
 import { loadDefinitions } from "../lib/repo.mjs";
@@ -77,6 +77,8 @@ test("dns.json: 値の誤り", () => {
   for (const content of ["192.0.2.256", "192.0.2.01", "192.0.2", "10.0.0.1", "172.16.0.1", "192.168.1.1", "127.0.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "224.0.0.1", "example.net"]) {
     fails(rec("a.4rtofl.org", "A", content), /IPv4/);
   }
+  for (const content of ["192.0.0.1", "192.0.0.255", "192.88.99.1", "198.18.0.1", "198.19.255.254"]) fails(rec("a.4rtofl.org", "A", content), /IPv4/);
+  for (const content of ["192.0.1.1", "192.88.98.1", "192.88.100.1", "198.17.255.255", "198.20.0.1"]) passes(rec("a.4rtofl.org", "A", content));
   for (const content of ["2001:DB8::1", "2001:db8:0::1", "::1", "fe80::1", "fd00::1", "100::", "::ffff:192.0.2.1", "192.0.2.1", "2001:db8::1%eth0", "x"]) {
     fails(rec("a.4rtofl.org", "AAAA", content), /IPv6/);
   }
@@ -84,6 +86,17 @@ test("dns.json: 値の誤り", () => {
     fails(rec("a.4rtofl.org", "CNAME", content), /ホスト名/);
     fails(rec("a.4rtofl.org", "NS", content), /ホスト名/);
   }
+  // アドレスと、いちばん上のラベルに英字がないか「_」で始まるものは、向き先にできない。
+  for (const content of ["192.0.2.1", "127.0.0.1", "foo._bar", "example.123", "example.a_b"]) {
+    for (const type of ["CNAME", "NS"]) fails(rec("a.4rtofl.org", type, content), /ホスト名/);
+  }
+  passes(rec("a.4rtofl.org", "CNAME", "_x.1.example.xn--p1ai"));
+  passes(rec("a.4rtofl.org", "NS", "ns1.1.example.net"));
+  fails(rec("a.4rtofl.org", "NS", "_ns.example.net"), /「_」/);
+  fails(rec("a.4rtofl.org", "NS", "ns1.a.4rtofl.org"), /任せる名前の下/);
+  fails(rec("a.4rtofl.org", "NS", "a.4rtofl.org"), /自分の名前/);
+  passes(rec("a.4rtofl.org", "NS", "ns1.xa.4rtofl.org"));
+  passes(rec("a.4rtofl.org", "CNAME", "b.a.4rtofl.org"));
   fails(rec("a.4rtofl.org", "CNAME", "a.4rtofl.org"), /自分の名前/);
   fails(rec("a.4rtofl.org", "CNAME", "x.cfargotunnel.com"), /プロキシ/);
   for (const content of ["", " a", "a ", '"a"', 'a"b', "a\\b", "a\nb", "日本語"]) fails(rec("a.4rtofl.org", "TXT", content), /半角/);
@@ -198,7 +211,8 @@ test("known_records: 種類と名前だけを書く。検証用の名前は、�
 
 test("known_records: dns.json に書けない、今ある名前も書ける。dns.json の検査は、ゆるめない", () => {
   const known = (names) => errorsOf([], { account: { known_records: names.map((name) => ({ name, type: "A" })) } });
-  const names = ["*.4rtofl.org", "*.a.gasho.app", "_a_.4rtofl.org", "foo_bar.4rtofl.org", "x.foo__bar.gasho.app"];
+  // 先頭でない「*」は、ワイルドカードではないが、文字どおりの名前として置ける（RFC 4592）。
+  const names = ["*.*.4rtofl.org", "*.4rtofl.org", "*.a.gasho.app", "_a_.4rtofl.org", "foo_bar.4rtofl.org", "a.*.4rtofl.org", "x.foo__bar.gasho.app"].sort();
   assert.deepEqual(known(names), []);
   for (const name of names) assert.notDeepEqual(errorsOf([rec(name)]), [], name);
   for (const bad of ["*", "*a.4rtofl.org", "a*.4rtofl.org", "-a.4rtofl.org", "a..4rtofl.org", "a b.4rtofl.org", "a_<32hex>.4rtofl.org", "Foo_bar.4rtofl.org", "*.example.com", "*.4rtofl.org."]) {
@@ -214,7 +228,15 @@ test("known_records: dns.json に書けない、今ある名前も書ける。dn
   // 「*」は、その名前のレコードだけを指す。ほかの名前の知らせは、止めない。
   const records = ["*", "foo_bar", "other"].map((label) => live(rec(`${label}.4rtofl.org`)));
   const knownRecords = ["*", "foo_bar"].map((label) => ({ name: `${label}.4rtofl.org`, type: "A" }));
-  assert.deepEqual(undefinedRecords(records, { knownRecords, hostnames: [] }), ["DNS A other.4rtofl.org が、定義にない"]);
+  assert.deepEqual(undefinedRecords(records, { ...SCOPE, knownRecords, hostnames: [] }), ["DNS A other.4rtofl.org が、定義にない"]);
+});
+
+test("known_records: ラベルが1つだけの名前は、形の検査で断る", () => {
+  for (const name of ["*", "org", HIDDEN_LABEL]) {
+    const errors = [];
+    assert.equal(checkKnownRecords([{ name, type: "A" }], "x", errors), false, name);
+    assert.ok(errors[0].includes("ドメインの名前で書く"));
+  }
 });
 
 // ---- レベル ----
@@ -357,13 +379,50 @@ test("変更: main にレコードが残っているドメインは、zones か�
   assert.equal(run([item], [item], ["4rtofl.org", "gasho.app"]).ok, true);
 });
 
+test("変更: 古いブランチからでも、main にレコードがあるドメインは、zones から外せない", () => {
+  const item = rec("a.gasho.app");
+  const zones = ["4rtofl.org"];
+  const run = (before, head, main) => checkReport({ before, head, rules: main });
+  // ブランチを切ったあとに、main にレコードが足されている。
+  for (const old of [undefined, []]) {
+    const report = run(filesOf(old), filesOf(old, { account: { zones } }), filesOf([item]));
+    assert.equal(report.ok, false);
+    assert.ok(report.lines.join("\n").includes("「gasho.app」のレコードがあるので、zones から外せない"));
+  }
+  // main では消えていても、ブランチの元にあれば断る。main を取り込めば通る。
+  assert.equal(run(filesOf([item]), filesOf([], { account: { zones } }), filesOf([])).ok, false);
+  assert.equal(run(filesOf([]), filesOf([], { account: { zones } }), filesOf([])).ok, true);
+});
+
+test("変更: dns.json を足す前に切ったブランチは、ファイルを消したことにならない", () => {
+  // ブランチの元にも変更後にもなければ、マージしても main の dns.json は消えない。
+  const main = filesOf([rec("a.4rtofl.org")]);
+  assert.equal(checkReport({ before: filesOf(undefined), head: filesOf(undefined), rules: main }).ok, true);
+  const report = checkReport({ before: main, head: filesOf(undefined), rules: main });
+  assert.ok(report.lines.join("\n").includes("ファイルは消せない"));
+});
+
+test("変更: main にレコードが残っている名前は、メールのサブドメインに足せない", () => {
+  const files = (dns, subdomains) => filesOf(dns, {}, { "mail/subdomains.json": { subdomains } });
+  const run = (from, to, main = from, name = ["product"]) => checkReport({ before: files(from, []), head: files(to, name), rules: files(main, []) });
+  for (const name of ["product.4rtofl.org", "www.product.4rtofl.org"]) {
+    for (const report of [run([rec(name)], []), run([], [], [rec(name)])]) {
+      assert.equal(report.ok, false);
+      assert.ok(report.lines.join("\n").includes("「product」のレコードがあるので、メールのサブドメインに足せない"), report.lines.join("\n"));
+    }
+  }
+  assert.equal(run([], []).ok, true);
+  for (const name of ["myproduct.4rtofl.org", "product.gasho.app"]) assert.equal(run([rec(name)], [rec(name)]).ok, true);
+});
+
 // ---- 計画と照合 ----
 
 const ZONE = "4rtofl.org";
 let count = 0;
 const live = (record, rest = {}) => ({ id: `id-${(count += 1)}`, ttl: 300, proxied: false, comment: null, readOnly: false, type: "A", ...record, ...rest });
 const ours = (record, rest) => live(record, { comment: RECORD_TAG, ...rest });
-const plan = (wanted, records) => planRecords({ zone: ZONE, wanted, records });
+const SCOPE = { zone: ZONE, mailSubdomains: ["product"] };
+const plan = (wanted, records, scope = SCOPE) => planRecords({ ...scope, wanted, records });
 const ops = (result) => ["clear", "write", "remove"].flatMap((step) => result[step].map((item) => `${step} ${item.op} ${item.type} ${item.name}`));
 
 test("計画: 作る、直す、消す。同じなら何もしない", () => {
@@ -417,6 +476,33 @@ test("計画: この仕組みが作ったのではないレコードには、触
   }
   // NS で任せる名前の下に、手で作ったものがあるとき。
   assert.equal(plan([rec(a.name, "NS")], [live(rec(`b.${a.name}`))]).conflicts.length, 1);
+});
+
+test("計画: 目印が付いていても、この仕組みが書けない名前のレコードは、消さずに知らせる", () => {
+  const check = (zone, records) => {
+    const scope = { ...SCOPE, zone };
+    for (const record of records) {
+      const tagged = [ours(record)];
+      assert.deepEqual(ops(plan([], tagged, scope)), [], `${record.type} ${record.name}`);
+      assert.deepEqual(undefinedRecords(tagged, { ...scope, knownRecords: [], hostnames: [] }), [`DNS ${record.type} ${publicName(record.name)} が、定義にない`]);
+    }
+  };
+  check(ZONE, [
+    rec(`autoconfig.${ZONE}`),
+    rec(`x.autodiscover.${ZONE}`, "CNAME"),
+    rec(`product.${ZONE}`),
+    rec(`www.product.${ZONE}`, "CNAME"),
+    rec(`PRODUCT.${ZONE}.`),
+    rec(ZONE, "NS"),
+    rec(`_${HEX}.${ZONE}`, "TXT"),
+    rec(`*.${ZONE}`),
+    rec(`foo_bar.${ZONE}`),
+  ]);
+  check("gasho.app", [rec("autodiscover.gasho.app", "CNAME"), rec("gasho.app", "NS")]);
+  // メールのサブドメインは、4rtofl.org だけのもの。書ける名前なら、今までどおり消す。
+  for (const [zone, record] of [["gasho.app", rec("product.gasho.app")], [ZONE, rec(`sub.${ZONE}`, "NS")], [ZONE, rec(ZONE, "TXT")]]) {
+    assert.deepEqual(ops(plan([], [ours(record)], { ...SCOPE, zone })), [`remove delete ${record.type} ${record.name}`]);
+  }
 });
 
 test("計画: TXT は、手で作った別の値と並べて置ける。同じ値なら、知らせる", () => {
@@ -554,7 +640,7 @@ test("照合: 定義にないレコードだけを、種類と名前で知らせ
     ours(rec(`mine.${ZONE}`)),
   ];
   const knownRecords = [{ name: `_<32hex>.${ZONE}`, type: "CNAME" }, { name: `known.${ZONE}`, type: "A" }];
-  assert.deepEqual(undefinedRecords(records, { knownRecords, hostnames: [`worker.${ZONE}`] }), [
+  assert.deepEqual(undefinedRecords(records, { ...SCOPE, knownRecords, hostnames: [`worker.${ZONE}`] }), [
     `DNS A fake.${ZONE} が、定義にない`,
     `DNS A hand.${ZONE} が、定義にない`,
     `DNS CNAME _<32hex>.other.${ZONE} が、定義にない`,

@@ -12,6 +12,7 @@ import {
   planRecords,
   recordRemovalProblem,
   undefinedRecords,
+  withoutRemovals,
   zoneOf,
 } from "../../tools/lib/cloudflare/records.mjs";
 import { isApply, MOVED, perform, readDefinitions } from "./cf-common.mjs";
@@ -21,7 +22,7 @@ export function createDnsRecords(deps = {}) {
   const fetchImpl = deps.fetch ?? ((...args) => fetch(...args));
 
   // ドメインごとに、今のレコードを読んで、計画を作る。読めなかったドメインには、error を入れる。
-  function readZones(env, cloudflare) {
+  function readZones(env, { cloudflare, mailSubdomains }) {
     const token = env.CLOUDFLARE_API_TOKEN;
     return Promise.all(
       cloudflare.account.zones.map(async (zone) => {
@@ -30,7 +31,7 @@ export function createDnsRecords(deps = {}) {
           const client = new CloudflareDns({ token, zoneId: await findZoneId({ token, name: zone, fetchImpl }), fetchImpl });
           const records = await client.listAll();
           const wanted = cloudflare.dns.records.filter((record) => zoneOf(record.name, cloudflare.account.zones) === zone);
-          return { zone, client, records, plan: planRecords({ zone, wanted, records }) };
+          return { zone, client, records, plan: planRecords({ zone, mailSubdomains, wanted, records }) };
         } catch (error) {
           return { zone, error };
         }
@@ -39,9 +40,10 @@ export function createDnsRecords(deps = {}) {
   }
 
   async function prepare(env, sha) {
-    const { sha: current, cloudflare } = await readDefinitions(env);
-    if (current !== sha) return null;
-    return { cloudflare, zones: cloudflare.dns === null ? [] : await readZones(env, cloudflare) };
+    const definitions = await readDefinitions(env);
+    if (definitions.sha !== sha) return null;
+    const { cloudflare, mailSubdomains } = definitions;
+    return { cloudflare, mailSubdomains, zones: cloudflare.dns === null ? [] : await readZones(env, definitions) };
   }
 
   return {
@@ -51,6 +53,8 @@ export function createDnsRecords(deps = {}) {
       if (!ready) return MOVED;
       const { cloudflare, zones } = ready;
       const readable = zones.filter((item) => !item.error);
+      // 読めないドメインがあれば、消す数を数えきれない。上限を確かめられないので、どのドメインでも消さない。
+      const canRemove = readable.length === zones.length;
       // 消す数は、ドメインをまたいで、はじめに数える。超えていたら、何も始めない。
       const problem = recordRemovalProblem(
         cloudflare,
@@ -60,11 +64,16 @@ export function createDnsRecords(deps = {}) {
 
       const lines = [];
       let failed = false;
-      for (const { zone, error, client, plan } of zones) {
+      for (const { zone, error, client, plan: whole } of zones) {
         if (error) {
           failed = true;
           lines.push(`- ドメイン ${zone} の DNS を読む: 失敗した（${error.message}）`);
           continue;
+        }
+        const { plan, removals, waiting } = canRemove ? { plan: whole, removals: 0, waiting: 0 } : withoutRemovals(whole, zone);
+        if (removals > 0) {
+          const text = waiting > 0 ? `消すレコード ${removals} 件と、そのあとに作る ${waiting} 件` : `消すレコード ${removals} 件`;
+          lines.push(`- ドメイン ${zone} では、ほかに読めないドメインがあるので、${text}を、次の反映まで待つ`);
         }
         const step = async (actions) => {
           const result = await perform(
@@ -95,7 +104,7 @@ export function createDnsRecords(deps = {}) {
     async check(env, sha) {
       const ready = await prepare(env, sha);
       if (!ready) return { ...MOVED, notices: [], pending: [] };
-      const { cloudflare, zones } = ready;
+      const { cloudflare, mailSubdomains, zones } = ready;
       const notices = [];
       const pending = [];
       for (const { zone, error, records, plan } of zones) {
@@ -106,6 +115,8 @@ export function createDnsRecords(deps = {}) {
         notices.push(...plan.conflicts);
         notices.push(
           ...undefinedRecords(records, {
+            zone,
+            mailSubdomains,
             knownRecords: cloudflare.account.known_records ?? [],
             hostnames: Object.keys(cloudflare.hostnames),
           }),

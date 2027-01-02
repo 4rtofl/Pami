@@ -70,15 +70,21 @@ export class CloudflareDns {
     throw new Error("DNS のレコードが多すぎて、読み切れなかった");
   }
 
-  // すべての種類のレコードを読む。件数が合わなければ、誤りにする。
+  // すべての種類のレコードを読む。件数が合わないか、読んでいるあいだにずれたら、誤りにする。
   // 足りない一覧をもとに、あるものを「ない」と判断しないためである。
   async listAll() {
     const records = [];
+    const ids = new Set();
+    let total = null;
     for (let page = 1; page <= 50; page += 1) {
       const path = `/zones/${encodeURIComponent(this.zoneId)}/dns_records?per_page=100&page=${page}`;
       const { result, result_info: info } = await request(this, "レコードの一覧の取得", "GET", path);
       if (!Array.isArray(result) || !Number.isInteger(info?.total_count)) throw new Error("DNS のレコードの一覧を読めなかった");
+      total ??= info.total_count;
+      if (info.total_count !== total) throw new Error("DNS のレコードの一覧が、読んでいるあいだに変わった");
       for (const record of result) {
+        if (ids.has(record.id)) throw new Error("DNS のレコードの一覧が、読んでいるあいだに変わった");
+        ids.add(record.id);
         records.push({
           id: record.id,
           type: record.type,
@@ -91,8 +97,8 @@ export class CloudflareDns {
           readOnly: record.meta?.read_only === true,
         });
       }
-      if (records.length >= info.total_count) return records;
-      if (result.length === 0) break;
+      if (records.length === total) return records;
+      if (records.length > total || result.length === 0) break;
     }
     throw new Error("DNS のレコードの一覧を読み切れなかった");
   }
