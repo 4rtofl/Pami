@@ -25,6 +25,7 @@ export const LEVELS = {
     { level: 2, path: "README.md" },
     { level: "owners", path: "cloudflare/projects/*.json" },
     { level: 2, path: "cloudflare/hostnames.json" },
+    { level: "dns", path: "cloudflare/dns.json" },
     { level: 3, path: "cloudflare/account.json" },
   ],
 };
@@ -39,11 +40,12 @@ export const ACCOUNT = {
   zones: ["4rtofl.org", "gasho.app"],
 };
 
-// Cloudflare の定義ファイル。projects は、プロジェクトの名前から中身への対応。
-export function cloudflareFiles(projects = {}, { hostnames = {}, routes = {}, account = {} } = {}) {
+// Cloudflare の定義ファイル。projects は、プロジェクトの名前から中身への対応。dns は、DNS のレコードの配列。渡さなければ、置かない。
+export function cloudflareFiles(projects = {}, { hostnames = {}, routes = {}, account = {}, dns } = {}) {
   return {
     "cloudflare/account.json": { ...ACCOUNT, ...account },
     "cloudflare/hostnames.json": { hostnames, routes },
+    ...(dns ? { "cloudflare/dns.json": { records: dns } } : {}),
     ...Object.fromEntries(Object.entries(projects).map(([name, value]) => [`cloudflare/projects/${name}.json`, value])),
   };
 }

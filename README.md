@@ -24,7 +24,7 @@
 ## 申請と承認
 
 - 変更は、このリポジトリへの Pull Request で申請します。`main` は Pull Request 経由でしか変更できません。
-- レベルと承認者は、変更したファイルのパス、申請者、決まったファイルの持ち主の欄だけで、機械的に決まります。変更の意味は解釈しません。
+- レベルと承認者は、変更したファイルのパス、申請者、決まったファイルの決まった欄だけで、機械的に決まります。変更の意味は解釈しません。
 
 | 変更したファイル | 申請者 | レベル | 承認者 |
 |---|---|---|---|
@@ -32,6 +32,7 @@
 | メンバーごとのファイル | ほかのメンバー | 1 | そのファイルのメンバー本人 |
 | 共有のリソースのファイル（`mail/subdomains.json` など） | 誰でも | 2 | 申請者以外の誰か1人 |
 | 全員の同意が要るリソースのファイル（`mail/admin.json`、`members.json` など） | 誰でも | 3 | 申請者以外の全員 |
+| DNS のレコードの定義（`cloudflare/dns.json`） | 誰でも | 2。ドメイン全体に関わるレコードは 3 | 申請者以外の誰か1人。3 なら、申請者以外の全員 |
 | 仕様書（承認のレベルの文書を除く） | 誰でも | 2 | 申請者以外の誰か1人 |
 | 承認のレベルの文書、`main` の保護ルール、Worker のコード、そのほかのファイル | 誰でも | 3 | 申請者以外の全員 |
 
@@ -51,10 +52,11 @@
 | `members.json` | メンバーの一覧 |
 | `levels.json` | ファイルごとの承認のレベル |
 | `mail/` | メールの定義ファイル |
+| `cloudflare/` | Cloudflare の定義ファイル。Org のドメインの DNS のレコードも、ここに書きます（[Cloudflare の管理](docs/cloudflare.md)） |
 | `tools/` | 定義ファイルの検査と、エックスサーバーへの反映の部品。手元で使うコマンド |
 | `worker/gateway/` | 受付の Worker（`pami`）。GitHub の Webhook を受け、Pull Request を検査し、承認がそろっているかを判定します |
 | `worker/mail/` | メールの反映の Worker（`pami-mail`）。`main` に入った定義をエックスサーバーに反映し、毎日照合します |
-| `worker/dns/` | DNS 専用の Worker（`pami-dns`）。サブドメインのメール用の DNS のレコードを直します |
+| `worker/dns/` | DNS 専用の Worker（`pami-dns`）。サブドメインのメール用の DNS のレコードと、Org のドメインの一般のレコードを直します |
 | `worker/register/` | メールの登録用の Worker（`pami-mail-register`）。受信箱のパスワードの失効、設定、発行を行います |
 | `worker/bot/` | PamiBot（`pami-bot`）。メンバーと、Discord で認証情報をやり取りします |
 | `worker/autoconfig/` | 自動設定の Worker（`pami-autoconfig`）。Thunderbird と Outlook に、メールサーバーの設定を返します |
@@ -92,7 +94,7 @@ npm run deploy:cf-workers # Worker を作る、消す Worker（pami-cf-workers�
 npm run deploy:cf         # Cloudflare の反映の進行役（pami-cf）
 ```
 
-`pami` は、キュー `pami-cf` に合図を入れます。このキューも、先に作っておきます。`pami-bot` は `pami-cf-workers` を呼ぶので、`pami-cf-workers` を先にデプロイします。
+`pami` は、キュー `pami-cf` に合図を入れます。このキューも、先に作っておきます。`pami-bot` は `pami-cf-workers` を呼ぶので、`pami-cf-workers` を先にデプロイします。`pami-cf` は `pami-dns` も呼ぶので、`pami-dns` を先にデプロイします。
 
 `pami-mail-register` は、キュー `pami-bot` に知らせを入れます。このキューは、先に作っておきます。
 
@@ -114,8 +116,8 @@ npx wrangler secret put XSERVER_API_KEY --config mail/wrangler.jsonc
 | `pami-mail` | `XSERVER_API_KEY` | エックスサーバーの API キー |
 | `pami-mail` | `XSERVER_SERVER_NAME` | エックスサーバーのサーバー名 |
 | `pami-mail` | `MAIL_ADDRESS_NAMES` | 用途の名前から実際のアドレス名への対応表（JSON）。なくてもかまいません |
-| `pami-dns` | `CLOUDFLARE_API_TOKEN` | 4rtofl.org の DNS の編集だけができる、Cloudflare の API トークン |
-| `pami-dns` | `CLOUDFLARE_ZONE_ID` | 4rtofl.org のゾーンの ID |
+| `pami-dns` | `CLOUDFLARE_API_TOKEN` | 4rtofl.org と gasho.app の DNS の編集（DNS Write）と、ゾーンの読み取り（Zone Read）だけができる、Cloudflare の API トークン |
+| `pami-dns` | `CLOUDFLARE_ZONE_ID` | 4rtofl.org のゾーンの ID。メール用のレコードに使います |
 | `pami-mail-register` | `XSERVER_API_KEY` | エックスサーバーの API キー。`pami-mail` と同じキーを入れます |
 | `pami-mail-register` | `XSERVER_SERVER_NAME` | エックスサーバーのサーバー名 |
 | `pami-bot` | `DISCORD_PUBLIC_KEY` | Discord に登録した PamiBot の公開鍵。届いた通知の署名を確かめます |

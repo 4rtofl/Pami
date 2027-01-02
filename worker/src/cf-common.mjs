@@ -1,4 +1,4 @@
-// Cloudflare を管理する 4 つの Worker が、共通で使うもの。決まりは docs/cloudflare.md にある。
+// Cloudflare を管理する 4 つの Worker と、DNS 専用の Worker が、共通で使うもの。決まりは docs/cloudflare.md にある。
 
 import { CloudflareApi } from "../../tools/lib/cloudflare/api.mjs";
 import { loadDefinitions } from "../../tools/lib/repo.mjs";

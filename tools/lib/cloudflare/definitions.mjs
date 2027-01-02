@@ -4,6 +4,7 @@
 
 import { MAIL_DOMAIN } from "../config.mjs";
 import { checkKeys, checkSorted, isPlainObject, readJson } from "../shape.mjs";
+import { checkDnsFile, checkDnsRecords, checkKnownRecords, DNS_PATH } from "./records.mjs";
 
 // リソースの種類。中身を持ち、removed で消すもの。
 export const KINDS = ["d1", "kv", "queues", "r2", "vectorize", "workers"];
@@ -290,13 +291,14 @@ function checkHostnames(value, errors) {
 
 function checkAccount(value, errors) {
   const keys = ["known_tokens", "limits", "max_deletions", "project_limits", "protected", "zones"];
-  if (!checkKeys(value, keys, ACCOUNT_PATH, errors, ["build_token"])) return null;
+  if (!checkKeys(value, keys, ACCOUNT_PATH, errors, ["build_token", "known_records"])) return null;
   const isKnown = (name) => name !== "" && !name.startsWith(TOKEN_PREFIX);
   let ok = checkSorted(value.known_tokens, `${ACCOUNT_PATH} の known_tokens`, errors, isKnown, `空にしない。「${TOKEN_PREFIX}」で始めない`);
   if (value.build_token !== undefined && (typeof value.build_token !== "string" || value.build_token.trim() === "")) {
     errors.push(`${ACCOUNT_PATH}: build_token が、空でない文字列ではない`);
     ok = false;
   }
+  if (value.known_records !== undefined) ok = checkKnownRecords(value.known_records, `${ACCOUNT_PATH} の known_records`, errors) && ok;
   const checkCounts = (counts, at) => {
     if (Object.values(counts).every(isCount)) return true;
     errors.push(`${at}: 数が 0 以上の整数ではない`);
@@ -333,7 +335,7 @@ export function loadCloudflare(files, { members, mailSubdomains }, errors) {
   const memberNames = members.map((member) => member.name);
   const projects = {};
   for (const path of paths) {
-    if (path === HOSTNAMES_PATH || path === ACCOUNT_PATH) continue;
+    if ([HOSTNAMES_PATH, ACCOUNT_PATH, DNS_PATH].includes(path)) continue;
     const name = PROJECT_PATH.exec(path)?.[1];
     if (name === undefined) {
       errors.push(`${path}: 決まっていないファイルである`);
@@ -351,10 +353,14 @@ export function loadCloudflare(files, { members, mailSubdomains }, errors) {
   const hosts = hostnamesJson === null ? null : checkHostnames(hostnamesJson, errors);
   const accountJson = readJson(files, ACCOUNT_PATH, errors);
   const account = accountJson === null ? null : checkAccount(accountJson, errors);
+  // dns.json は、まだ置いていなければ null。そのあいだは、DNS のレコードを反映も照合もしない。
+  const dnsJson = files.has(DNS_PATH) ? readJson(files, DNS_PATH, errors) : null;
+  const records = dnsJson === null ? null : checkDnsFile(dnsJson, errors);
   // 形の誤りがあるときは、ファイルをまたぐ検査をしない。誤りの元が分かりにくくなるため。
   if (errors.length > 0) return null;
 
-  const cloudflare = { projects, hostnames: hosts.hostnames, routes: hosts.routes, account };
+  const dns = records === null ? null : { records };
+  const cloudflare = { projects, hostnames: hosts.hostnames, routes: hosts.routes, dns, account };
 
   // 同じ種類の中で、名前は重ならない。消すリソースの名前とも重ならない。
   const seen = new Map();
@@ -417,5 +423,16 @@ export function loadCloudflare(files, { members, mailSubdomains }, errors) {
       errors.push(`${HOSTNAMES_PATH}: 「${label}」の Worker「${worker}」は、守るプロジェクトのものである。wrangler.jsonc で決める`);
     }
   }
+  checkDnsRecords(
+    {
+      records: dns?.records ?? [],
+      knownRecords: account.known_records ?? [],
+      zones: account.zones,
+      mailSubdomains,
+      hosts: attach.map(([label, name]) => ({ label, name })),
+    },
+    ACCOUNT_PATH,
+    errors,
+  );
   return cloudflare;
 }

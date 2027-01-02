@@ -1,9 +1,11 @@
 // Pull Request のレベルの判定。
-// 使うのは、変更されたファイルのパス、申請者の GitHub のアカウントの ID、メンバーの一覧と、
-// 持ち主をファイルの中に書くファイルの、決まった欄（owners、removed、repository と、Worker の build）だけ。
+// 使うのは、変更されたファイルのパス、申請者の GitHub のアカウントの ID、メンバーの一覧と、次の2つだけ。
+// - 持ち主をファイルの中に書くファイルの、決まった欄（owners、removed、repository と、Worker の build）。
+// - DNS のレコードの定義（cloudflare/dns.json）と、使えるドメイン（cloudflare/account.json の zones）。
 // 決まりは docs/approval.md にある。
 
 import { parseCanonical } from "./canonical.mjs";
+import { changedRecords, isSensitiveRecord, recordsForLevel } from "./cloudflare/records.mjs";
 import { isPlainObject } from "./shape.mjs";
 
 function escapeRegExp(text) {
@@ -101,9 +103,23 @@ function levelByOwners(path, applicantName, memberNames, { main, head }) {
   return { level: others.length > 0 ? 1 : 0, owners: others };
 }
 
+// DNS のレコードの定義のレベルを返す。足した、変えた、消したレコードを、変更の前と後の両方で見る。
+// どれかが、申請者以外の全員の承認が要るレコードなら、レベル3。読めないものと、形が合わないものも、レベル3。
+function levelByRecords(path, { main, head }) {
+  const strict = { level: 3, owners: [] };
+  const read = (files, at) => {
+    const text = files?.get(at);
+    return typeof text === "string" ? parseCanonical(text).value : undefined;
+  };
+  const [before, after] = [main, head].map((files) => recordsForLevel(read(files, path)));
+  const zones = read(main, "cloudflare/account.json")?.zones;
+  if (before === null || after === null || !Array.isArray(zones) || !zones.every((zone) => typeof zone === "string")) return strict;
+  return changedRecords(before, after).some((record) => isSensitiveRecord(record, zones)) ? strict : { level: 2, owners: [] };
+}
+
 // Pull Request のレベルと、承認が要るメンバーを返す。
 // paths には、名前を変えたファイルの元のパスと新しいパスの両方を入れる。
-// contents は { main, head }。どちらも、パスから中身への対応（Map）。規則が "owners" のファイルにだけ使う。
+// contents は { main, head }。どちらも、パスから中身への対応（Map）。規則が "owners" か "dns" のファイルにだけ使う。
 export function judge(paths, applicantId, levels, members, contents = {}) {
   const memberNames = members.map((member) => member.name);
   const applicant = members.find((member) => member.github_id === applicantId);
@@ -117,7 +133,9 @@ export function judge(paths, applicantId, levels, members, contents = {}) {
     const result =
       rule.level === "owners"
         ? levelByOwners(path, applicantName, memberNames, contents)
-        : { level: rule.level, owners: rule.level === 1 && rule.owner !== null ? [rule.owner] : [] };
+        : rule.level === "dns"
+          ? levelByRecords(path, contents)
+          : { level: rule.level, owners: rule.level === 1 && rule.owner !== null ? [rule.owner] : [] };
     files.push({ path, ...result });
     if (result.level > level) level = result.level;
     if (result.level === 1) for (const owner of result.owners) owners.add(owner);

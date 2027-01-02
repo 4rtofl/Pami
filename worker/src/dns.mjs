@@ -1,8 +1,8 @@
-// DNS 専用の Worker（pami-dns）。
+// DNS 専用の Worker（pami-dns）のうち、メール用のレコードを扱うところ。一般のレコードは、dns-records.mjs が扱う。
 //
-// - 4rtofl.org の DNS を編集できる、Cloudflare の API トークンを持つ。持つのは、この Worker だけ。
+// - Org のドメインの DNS を編集できる、Cloudflare の API トークンを持つ。持つのは、この Worker だけ。
 // - 外からの接続は受けない。メールの反映の Worker だけが、sync を呼べる。
-// - できることは、サブドメインのメール用のレコード（MX、SPF、DKIM）を、作る、直す、消すことだけ。
+// - ここでできることは、サブドメインのメール用のレコード（MX、SPF、DKIM）を、作る、直す、消すことだけ。
 //   MX と SPF の値は、4rtofl.org そのもののレコードから、この Worker が写す。頼む側は、値を決められない。
 //   頼む側が決められるのは、サブドメインの名前と、DKIM の値だけ。
 // - 4rtofl.org そのもののレコードと、手で作られたレコードは、書き換えない。

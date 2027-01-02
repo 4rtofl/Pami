@@ -8,10 +8,11 @@ import {
   projectPath,
   resourceIndex,
 } from "./definitions.mjs";
+import { changedRecords, describeRecord, DNS_PATH } from "./records.mjs";
 
 const HOSTNAMES_PATH = "cloudflare/hostnames.json";
 const ACCOUNT_PATH = "cloudflare/account.json";
-const EMPTY = { projects: {}, hostnames: {}, routes: {}, account: null };
+const EMPTY = { projects: {}, hostnames: {}, routes: {}, dns: null, account: null };
 
 const without = (list, other) => list.filter((item) => !other.includes(item));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -22,6 +23,28 @@ function generationProblem(before, after) {
   if (before === undefined) return after === 1 ? null : `新しく書くときの世代番号は、1 にする（今は ${after}）`;
   if (after === before || after === before + 1) return null;
   return `世代番号は、1つずつしか増やせない（${before} から ${after}）`;
+}
+
+// DNS のレコードの変更。種類と名前ごとに、1つの操作にする。
+function diffRecords(old, now, maxDeletions) {
+  const operations = [];
+  const errors = [];
+  const before = old.dns?.records ?? [];
+  const after = now.dns?.records ?? [];
+  // ファイルごと消すと、作ったレコードを、誰も消せなくなる。
+  if (old.dns !== null && now.dns === null) errors.push(`${DNS_PATH}: ファイルは消せない。すべてのレコードを消すときは、records を空にする`);
+
+  let removed = 0;
+  for (const label of [...new Set(changedRecords(before, after).map(describeRecord))].sort()) {
+    const count = (records) => records.filter((record) => describeRecord(record) === label).length;
+    const [from, to] = [count(before), count(after)];
+    removed += Math.max(0, from - to);
+    operations.push({ file: DNS_PATH, text: `${label} の${from === 0 ? "追加" : to === 0 ? "削除" : "変更"}` });
+  }
+  if (maxDeletions !== undefined && removed > maxDeletions) {
+    errors.push(`${DNS_PATH}: 消すレコードが ${removed} 件あり、1回の反映で消せる数（${maxDeletions}）を超えている。Pull Request を分ける`);
+  }
+  return { operations, errors };
 }
 
 // before と after は、Cloudflare の定義。まだなければ null。
@@ -177,6 +200,9 @@ export function diffCloudflare(before, after, { main = before, applicant, member
       operations.push({ file: HOSTNAMES_PATH, text });
     }
   }
+  const records = diffRecords(old, now, now.account?.max_deletions);
+  operations.push(...records.operations);
+  errors.push(...records.errors);
   for (const key of Object.keys({ ...old.account, ...now.account }).sort()) {
     if (!same(old.account?.[key], now.account?.[key])) operations.push({ file: ACCOUNT_PATH, text: `${key} の変更` });
   }

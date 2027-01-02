@@ -96,8 +96,10 @@ function checkLevels(value, errors) {
     const at = `${path} の規則 ${index + 1}`;
     if (!checkKeys(rule, ["level", "path"], at, errors)) continue;
     // "owners" は、持ち主をファイルの中に書くリソースの規則。レベルは、ファイルの中の持ち主で決まる。
-    if (!isLevel(rule.level) && rule.level !== "owners") {
-      errors.push(`${at}: level が 0 から 3 の整数か "owners" ではない`);
+    // "dns" は、DNS のレコードの定義の規則。レベルは、変わったレコードの種類と名前で決まる。
+    const byContent = rule.level === "owners" || rule.level === "dns";
+    if (!isLevel(rule.level) && !byContent) {
+      errors.push(`${at}: level が 0 から 3 の整数か、"owners"、"dns" のどれかではない`);
     }
     if (typeof rule.path !== "string" || rule.path === "") {
       errors.push(`${at}: path が文字列ではない`);
@@ -109,8 +111,8 @@ function checkLevels(value, errors) {
         errors.push(`${at}: 変数 ${variable} は使えない`);
       }
     }
-    if (rule.level === "owners" && variables.length > 0) {
-      errors.push(`${at}: "owners" の規則には、変数を書けない`);
+    if (byContent && variables.length > 0) {
+      errors.push(`${at}: "${rule.level}" の規則には、変数を書けない`);
     }
     if (rule.level === 1 && !rule.path.includes("{member}")) {
       errors.push(`${at}: レベル1の規則には {member} が要る`);

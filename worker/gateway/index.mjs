@@ -29,10 +29,10 @@ export class Internal extends WorkerEntrypoint {
   }
 }
 
-// Cloudflare の Worker だけが呼べる入り口。最後の引数は、呼び出し元を確かめる鍵。
+// Cloudflare の Worker と、DNS 専用の Worker だけが呼べる入り口。最後の引数は、呼び出し元を確かめる鍵。
 export class Cloudflare extends WorkerEntrypoint {
   async definitions(key) {
-    await requireCaller(this.env, ["pami-cf", "pami-cf-account", "pami-cf-data", "pami-cf-workers"], key);
+    await requireCaller(this.env, ["pami-cf", "pami-cf-account", "pami-cf-data", "pami-cf-workers", "pami-dns"], key);
     return gateway.cloudflareDefinitions(this.env);
   }
   async applicant(request, key) {

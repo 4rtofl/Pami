@@ -271,7 +271,7 @@ export function createGateway(deps = {}) {
 
     report: (env, result) => writeReport(env, result, REPORT_NAMES[result?.check?.kind ?? "mail"], ISSUE_TITLE),
 
-    // ここから下は、Cloudflare の Worker だけが呼ぶ。
+    // ここから下は、Cloudflare の Worker と、DNS 専用の Worker だけが呼ぶ。
 
     // main の今の定義を、すべて返す。
     cloudflareDefinitions: (env) => mainFiles(env),

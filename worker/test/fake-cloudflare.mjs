@@ -9,7 +9,8 @@ const json = (value, status = 200) =>
 const quoted = (value) => (String(value).match(/.{1,255}/g) ?? []).map((part) => `"${part}"`).join(" ");
 
 export class FakeCloudflare {
-  constructor(records = []) {
+  constructor(records = [], zoneId = ZONE_ID) {
+    this.zoneId = zoneId;
     this.records = records.map((record, index) => ({ id: `r${index + 1}`, comment: null, ...record }));
     this.next = this.records.length + 1;
     this.requests = [];
@@ -29,7 +30,7 @@ export class FakeCloudflare {
     this.requests.push(`${method} ${pathname}`);
     if (this.down) return json({ success: false, errors: [{ message: "down" }] }, 503);
     if (init.headers?.Authorization !== `Bearer ${TOKEN}`) return json({ success: false }, 403);
-    const base = `/client/v4/zones/${ZONE_ID}/dns_records`;
+    const base = `/client/v4/zones/${this.zoneId}/dns_records`;
     if (!pathname.startsWith(base)) return json({ success: false }, 404);
     const id = pathname.slice(base.length + 1);
     const store = (record) => ({ ...record, content: record.type === "TXT" && !record.content.startsWith('"') ? quoted(record.content) : record.content });
@@ -38,8 +39,9 @@ export class FakeCloudflare {
       const type = searchParams.get("type");
       const page = Number(searchParams.get("page") ?? 1);
       const perPage = Number(searchParams.get("per_page") ?? 100);
-      const all = this.records.filter((record) => record.type === type);
-      return json({ success: true, result: all.slice((page - 1) * perPage, page * perPage) });
+      const all = this.records.filter((record) => type === null || record.type === type);
+      const result = all.slice((page - 1) * perPage, page * perPage);
+      return json({ success: true, result, result_info: { page, per_page: perPage, count: result.length, total_count: this.total ?? all.length } });
     }
     if (method === "POST" && id === "") {
       if (this.broken.has(body.name)) return json({ success: false, errors: [{ message: body.content }] }, 400);
