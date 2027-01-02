@@ -1,6 +1,6 @@
 // Cloudflare の反映の進行役（pami-cf）。照合もする。
 //
-// - 持っている鍵は、読み取りだけ。書き込みは、pami-cf-data と pami-cf-workers に頼む。渡すのは、合図だけである。
+// - 持っている鍵は、読み取りだけ。書き込みは、pami-cf-data と pami-cf-workers と pami-dns に頼む。渡すのは、合図だけである。
 //   合図には、見た main のコミットを添える。main が先に進んでいたら、書き込む側は何もしない。次の合図が届くためである。
 // - main に定義が入ったとき（apply）は、反映してから照合する。1時間ごと（reconcile）は、照合だけをする。
 // - 結果に書くのは、リソースの種類と名前だけ。ID と値は書かない。
@@ -20,7 +20,9 @@ export function createCf(deps = {}) {
   const makeApi = deps.api ?? cloudflareApi;
 
   // 作る、つなぐ、外す、消す。前の段階で失敗があれば、外す操作と消す操作には進まない。
-  async function reflect(env, sha) {
+  // DNS のレコードは、最後に反映する。ホスト名を外したあとで、同じ名前のレコードを作れるようにするためである。
+  // ほかの失敗があっても止めない。止めると、消し残したレコードのためにホスト名を付けられない失敗が、直らなくなる。
+  async function reflect(env, sha, cloudflare) {
     const lines = [];
     let failed = false;
     const steps = [
@@ -44,7 +46,28 @@ export function createCf(deps = {}) {
         lines.push(`- ${title}: 失敗した（${error.message}）`);
       }
     }
+    if (cloudflare.dns !== null) {
+      try {
+        const result = await env.DNS.reflect(sha, keyTo(env, "pami-dns"));
+        if (result.moved) return { moved: true, failed: false, lines };
+        failed ||= result.failed;
+        lines.push(...result.lines);
+      } catch (error) {
+        failed = true;
+        lines.push(`- DNS のレコードを直す: 失敗した（${error.message}）`);
+      }
+    }
     return { moved: false, failed, lines };
+  }
+
+  // DNS のレコードの照合。DNS を読む鍵も、pami-dns だけが持つ。
+  async function checkDns(env, sha, cloudflare) {
+    if (cloudflare.dns === null) return { moved: false, failed: false, notices: [], pending: [] };
+    try {
+      return await env.DNS.check(sha, keyTo(env, "pami-dns"));
+    } catch (error) {
+      return { moved: false, failed: true, notices: [`DNS のレコードを照合できなかった（${error.message}）`], pending: [] };
+    }
   }
 
   async function run(env, memory, mode, attempts) {
@@ -84,7 +107,7 @@ export function createCf(deps = {}) {
         await report("apply", "failure", "反映を止めた", lines, notice(lines));
         return false;
       }
-      const result = await reflect(env, sha);
+      const result = await reflect(env, sha, cloudflare);
       if (result.moved) {
         await report("apply", "neutral", "次の合図で反映する", ["途中で main が進んだので、止めた。続きは、次の合図で反映する。", "", ...result.lines]);
         return false;
@@ -102,9 +125,20 @@ export function createCf(deps = {}) {
       if (again) return true;
     }
 
-    const [state, placed, names] = await Promise.all([readState(api, cloudflare), env.WORKERS.placed(keyTo(env, "pami-cf-workers")), memory.load()]);
+    const [state, placed, names, dns] = await Promise.all([
+      readState(api, cloudflare),
+      env.WORKERS.placed(keyTo(env, "pami-cf-workers")),
+      memory.load(),
+      checkDns(env, sha, cloudflare),
+    ]);
     const { notices, pending } = reconcile(cloudflare, state, { placed, names });
     await memory.save(rememberNames(cloudflare, state, names));
+    // main が進んでいれば、次の合図で照合する。
+    if (dns.moved) return false;
+    // 読めなかったドメインがあれば、時間を置いてやり直す。それでもだめなら、読めなかったことを知らせる。
+    if (dns.failed && attempts < MAX_ATTEMPTS) return true;
+    notices.push(...dns.notices);
+    pending.push(...dns.pending);
     const lines = [
       ...(notices.length > 0 ? ["知らせること:", "", ...bullets(notices), ""] : ["定義にないものは、見つからなかった。", ""]),
       ...(pending.length > 0 ? ["まだ反映されていないもの:", "", ...bullets(pending)] : []),

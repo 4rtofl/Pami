@@ -100,6 +100,7 @@ export function diffOperations(before, after, context = {}) {
     main: context.main?.cloudflare ?? base.cloudflare,
     applicant: context.applicant,
     memberNames: newNames,
+    newSubdomains: added(base.mail.subdomains, after.mail.subdomains),
   });
   operations.push(...cloudflare.operations);
   errors.push(...cloudflare.errors);

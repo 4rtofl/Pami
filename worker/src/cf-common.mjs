@@ -1,4 +1,4 @@
-// Cloudflare を管理する 4 つの Worker が、共通で使うもの。決まりは docs/cloudflare.md にある。
+// Cloudflare を管理する 4 つの Worker と、DNS 専用の Worker が、共通で使うもの。決まりは docs/cloudflare.md にある。
 
 import { CloudflareApi } from "../../tools/lib/cloudflare/api.mjs";
 import { loadDefinitions } from "../../tools/lib/repo.mjs";
@@ -15,7 +15,7 @@ export async function readDefinitions(env) {
   const { errors, model } = loadDefinitions(new Map(files));
   if (errors.length > 0) throw new Error("定義ファイルに誤りがある");
   if (model.cloudflare === null) throw new Error("Cloudflare の定義がない");
-  return { sha, cloudflare: model.cloudflare, members: model.members };
+  return { sha, cloudflare: model.cloudflare, members: model.members, mailSubdomains: model.mail.subdomains };
 }
 
 // 進行役が見た main と、今の main が違うときの結果。次の合図が来るので、何もしない。

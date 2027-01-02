@@ -14,7 +14,8 @@
       "KEY_SELF",
       "KEY_TO_PAMI",
       "KEY_TO_PAMI_CF_DATA",
-      "KEY_TO_PAMI_CF_WORKERS"
+      "KEY_TO_PAMI_CF_WORKERS",
+      "KEY_TO_PAMI_DNS"
     ]
   },
   "triggers": {
@@ -25,7 +26,8 @@
   "services": [
     { "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare" },
     { "binding": "DATA", "service": "pami-cf-data", "entrypoint": "Reflect" },
-    { "binding": "WORKERS", "service": "pami-cf-workers", "entrypoint": "Reflect" }
+    { "binding": "WORKERS", "service": "pami-cf-workers", "entrypoint": "Reflect" },
+    { "binding": "DNS", "service": "pami-dns", "entrypoint": "Records" }
   ],
   // リソースの名前と ID の対応を置く。
   "durable_objects": {

@@ -8,10 +8,12 @@ import {
   projectPath,
   resourceIndex,
 } from "./definitions.mjs";
+import { MAIL_DOMAIN } from "../config.mjs";
+import { changedRecords, describeRecord, DNS_PATH, zoneOf } from "./records.mjs";
 
 const HOSTNAMES_PATH = "cloudflare/hostnames.json";
 const ACCOUNT_PATH = "cloudflare/account.json";
-const EMPTY = { projects: {}, hostnames: {}, routes: {}, account: null };
+const EMPTY = { projects: {}, hostnames: {}, routes: {}, dns: null, account: null };
 
 const without = (list, other) => list.filter((item) => !other.includes(item));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -24,11 +26,50 @@ function generationProblem(before, after) {
   return `世代番号は、1つずつしか増やせない（${before} から ${after}）`;
 }
 
+// DNS のレコードの変更。種類と名前ごとに、1つの操作にする。
+// newSubdomains は、この変更で足すメールのサブドメイン。
+function diffRecords(old, now, main, newSubdomains) {
+  const operations = [];
+  const errors = [];
+  const before = old.dns?.records ?? [];
+  const after = now.dns?.records ?? [];
+  const maxDeletions = now.account?.max_deletions;
+  // ファイルごと消すと、作ったレコードを、誰も消せなくなる。
+  // main とは比べない。ファイルを足す前に切ったブランチが、消したことになってしまう。その場合は、マージしても消えない。
+  if (old.dns !== null && now.dns === null) errors.push(`${DNS_PATH}: ファイルは消せない。すべてのレコードを消すときは、records を空にする`);
+  // 使えるドメインから外すと、pami-dns はそのドメインを読まない。作ったレコードが、消えずに残る。
+  // ブランチを切ったあとに足されたレコードも見つけるために、main のレコードも見る。
+  const existing = [...before, ...(main?.dns?.records ?? [])];
+  const zones = old.account?.zones ?? [];
+  for (const zone of without(zones, now.account?.zones ?? [])) {
+    if (!existing.some((record) => zoneOf(record.name, zones) === zone)) continue;
+    errors.push(`${ACCOUNT_PATH}: main の ${DNS_PATH} に「${zone}」のレコードがあるので、zones から外せない。先にレコードを消してマージし、反映が終わってから外す`);
+  }
+  // メールのサブドメインになった名前のレコードには、pami-dns は触らない。作ったレコードが、消えずに残る。
+  for (const name of newSubdomains) {
+    if (!existing.some((record) => zoneOf(record.name, [`${name}.${MAIL_DOMAIN}`]))) continue;
+    errors.push(`mail/subdomains.json: main の ${DNS_PATH} に「${name}」のレコードがあるので、メールのサブドメインに足せない。先にレコードを消してマージし、反映が終わってから足す`);
+  }
+
+  let removed = 0;
+  for (const label of [...new Set(changedRecords(before, after).map(describeRecord))].sort()) {
+    const count = (records) => records.filter((record) => describeRecord(record) === label).length;
+    const [from, to] = [count(before), count(after)];
+    removed += Math.max(0, from - to);
+    operations.push({ file: DNS_PATH, text: `${label} の${from === 0 ? "追加" : to === 0 ? "削除" : "変更"}` });
+  }
+  if (maxDeletions !== undefined && removed > maxDeletions) {
+    errors.push(`${DNS_PATH}: 消すレコードが ${removed} 件あり、1回の反映で消せる数（${maxDeletions}）を超えている。Pull Request を分ける`);
+  }
+  return { operations, errors };
+}
+
 // before と after は、Cloudflare の定義。まだなければ null。
 // main は、今の main の定義。持ち主を決めるのに使う。
 // applicant は、申請者のメンバーの名前。メンバーでなければ null。分からないとき（手元の検査）は undefined で、人に関わる検査をしない。
 // memberNames は、変更後のメンバーの名前。
-export function diffCloudflare(before, after, { main = before, applicant, memberNames = [] } = {}) {
+// newSubdomains は、この変更で足すメールのサブドメイン。
+export function diffCloudflare(before, after, { main = before, applicant, memberNames = [], newSubdomains = [] } = {}) {
   const operations = [];
   const errors = [];
   const old = before ?? EMPTY;
@@ -177,6 +218,9 @@ export function diffCloudflare(before, after, { main = before, applicant, member
       operations.push({ file: HOSTNAMES_PATH, text });
     }
   }
+  const records = diffRecords(old, now, main, newSubdomains);
+  operations.push(...records.operations);
+  errors.push(...records.errors);
   for (const key of Object.keys({ ...old.account, ...now.account }).sort()) {
     if (!same(old.account?.[key], now.account?.[key])) operations.push({ file: ACCOUNT_PATH, text: `${key} の変更` });
   }

@@ -1,5 +1,6 @@
 // DNS 専用の Worker（pami-dns）の設定。
-// 4rtofl.org の DNS を編集できる、Cloudflare の API トークンを持つ。外からの接続は受けない。
+// Org のドメイン（4rtofl.org と gasho.app）の DNS を編集できる、Cloudflare の API トークンを持つ。
+// DNS を書ける Worker は、これだけである。外からの接続は受けない。
 // アカウントの ID、ゾーンの ID、シークレットの値は、ここに書かない。
 {
   "name": "pami-dns",
@@ -10,6 +11,15 @@
   "observability": { "enabled": true },
   // Worker どうしの呼び出しを確かめる鍵の名前。値は、シークレットに置く。1 つでもなければ、デプロイは失敗する。
   "secrets": {
-    "required": ["KEY_FROM_PAMI_MAIL"]
-  }
+    "required": [
+      "KEY_FROM_PAMI_CF",
+      "KEY_FROM_PAMI_MAIL",
+      "KEY_TO_PAMI"
+    ]
+  },
+  // 一般のレコード（cloudflare/dns.json）を書き換えるのは、apply のときだけ。plan は、することの一覧を書くだけ。
+  // メール用のレコードの反映は、この設定に影響されない。
+  "vars": { "CLOUDFLARE_MODE": "plan" },
+  // 一般のレコードの定義は、受付の Worker を通して、main から自分で読む。
+  "services": [{ "binding": "PAMI", "service": "pami", "entrypoint": "Cloudflare" }]
 }

@@ -17,6 +17,7 @@
         "KEY_FROM_PAMI_CF_ACCOUNT": 1,
         "KEY_FROM_PAMI_CF_DATA": 1,
         "KEY_FROM_PAMI_CF_WORKERS": 1,
+        "KEY_FROM_PAMI_DNS": 1,
         "KEY_FROM_PAMI_MAIL": 1,
         "KEY_FROM_PAMI_MAIL_REGISTER": 1
       }
@@ -44,7 +45,8 @@
         "KEY_SELF": 1,
         "KEY_TO_PAMI": 1,
         "KEY_TO_PAMI_CF_DATA": 1,
-        "KEY_TO_PAMI_CF_WORKERS": 1
+        "KEY_TO_PAMI_CF_WORKERS": 1,
+        "KEY_TO_PAMI_DNS": 1
       }
     },
     "pami-cf-account": {
@@ -79,7 +81,9 @@
       "secrets": {
         "CLOUDFLARE_API_TOKEN": 1,
         "CLOUDFLARE_ZONE_ID": 1,
-        "KEY_FROM_PAMI_MAIL": 1
+        "KEY_FROM_PAMI_CF": 1,
+        "KEY_FROM_PAMI_MAIL": 1,
+        "KEY_TO_PAMI": 1
       }
     },
     "pami-mail": {
